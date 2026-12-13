@@ -1,0 +1,5 @@
+/_next/static/*
+  Cache-Control: public,max-age=31536000,immutable
+/demo-media/final.mp4
+  Content-Disposition: attachment; filename="kriv-demo-final.mp4"
+  X-Content-Type-Options: nosniff

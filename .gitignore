@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.env*
+!.env.example
+.kriv/
+*.tsbuildinfo
+next-env.d.ts
+.open-next/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+playwright-report/
+test-results/
