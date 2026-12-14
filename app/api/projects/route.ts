@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isProjectAction } from '../../../lib/projects';
 import { isLive, RequestError, sameOrigin } from '../../../lib/http';
-import { getLiveUser, requireLiveUser } from '../../../lib/live-auth';
-import { createLiveProject, liveProject, liveProjectAction, liveProjects, participant } from '../../../lib/live-projects';
-import { checkoutOrder, reconcileFunding } from '../../../lib/razorpay';
+import { requireLiveUser } from '../../../lib/live-auth';
+import { createLiveProject, liveProjectAction, liveProjects } from '../../../lib/live-projects';
+import { approveSimulatedProject, fundSimulatedProject } from '../../../lib/escrow';
+import { saveReviewNote } from '../../../lib/review-notes';
 
 export const runtime = 'nodejs';
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -11,10 +12,10 @@ const headers = { 'Cache-Control': 'private, no-store' };
 export async function GET(request: NextRequest) {
   if (!isLive()) return unavailable();
     try {
-      const user = await getLiveUser(request);
-      return NextResponse.json({ projects: user ? await liveProjects(user) : [] }, { headers });
-    } catch {
-      return NextResponse.json({ error: 'Projects could not load.' }, { status: 503, headers });
+      const user = await requireLiveUser(request);
+      return NextResponse.json({ projects: await liveProjects(user) }, { headers });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof RequestError ? error.message : 'Projects could not load.' }, { status: error instanceof RequestError ? error.status : 503, headers });
     }
 }
 
@@ -24,7 +25,7 @@ export async function POST(request: NextRequest) {
 }
 
 function unavailable() {
-  return NextResponse.json({ error: 'The connected workspace needs configuration. The demo is available at /demo.' }, { status: 503, headers });
+  return NextResponse.json({ error: 'The workspace needs its database and Google sign-in configuration.' }, { status: 503, headers });
 }
 
 async function livePost(request: NextRequest) {
@@ -38,11 +39,12 @@ async function livePost(request: NextRequest) {
       return NextResponse.json({ project: (await liveProjects(user)).find(item => item.id === id) }, { status: 201, headers });
     }
     if (typeof body.id !== 'string') throw new RequestError('Choose a project.');
-    if (body.action === 'checkout') return NextResponse.json(await checkoutOrder(body.id, user), { headers });
-    if (body.action === 'verify-payment') {
-      const project = await liveProject(body.id);
-      participant(project, user, 'buyer');
-      await reconcileFunding(project);
+    if (body.action === 'fund' || body.action === 'checkout') {
+      await fundSimulatedProject(body.id, user);
+    } else if (body.action === 'approve') {
+      await approveSimulatedProject(body.id, user, body.version);
+    } else if (body.action === 'add-note' || body.action === 'resolve-note') {
+      await saveReviewNote(body.id, user, body);
     } else {
       if (!isProjectAction(body.action)) throw new RequestError('Invalid action.');
       await liveProjectAction(user, body.id, body.action, body.version, body.note);

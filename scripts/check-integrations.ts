@@ -10,11 +10,11 @@ async function main() {
     try {
       const result = await query<{ ready: boolean }>(`SELECT
         to_regclass('public.kriv_users') IS NOT NULL AND to_regclass('public.kriv_sessions') IS NOT NULL AND
-        to_regclass('public.kriv_projects') IS NOT NULL AND EXISTS (
-          SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='kriv_uploads' AND column_name='provider_upload_id'
+        to_regclass('public.kriv_projects') IS NOT NULL AND to_regclass('public.kriv_review_notes') IS NOT NULL AND EXISTS (
+          SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='kriv_projects' AND column_name='payment_mode'
         ) AS ready`);
       if (!result.rows[0]?.ready) throw new Error('Apply the database migration.');
-      console.log('PASS Neon: connection and current account/media schema.');
+      console.log('PASS Neon: connection and current account/media/review/escrow schema.');
     } catch { failed = true; console.log('FAIL Neon: check credentials, network and npm run db:migrate.'); }
   } else { failed = true; console.log('MISSING Neon: DATABASE_URL.'); }
 

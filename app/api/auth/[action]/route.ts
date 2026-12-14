@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authCookie, authorization, endSession, safeEqual, setAuthCookie, signIn } from '../../../../lib/live-auth';
+import { authCookie, authorization, endSession, safeEqual, setAuthCookie, signIn, signInDestination } from '../../../../lib/live-auth';
 import { applicationOrigin, isLive, privateHeaders, sameOrigin } from '../../../../lib/http';
 
 export const runtime = 'nodejs';
@@ -15,12 +15,15 @@ export async function GET(request: NextRequest, context: Context) {
     const response = NextResponse.redirect(flow.url, { headers: privateHeaders });
     setAuthCookie(response, 'oauth', `${flow.state}.${flow.codeVerifier}.${flow.nonce}`, 600);
     setAuthCookie(response, 'workspace', request.nextUrl.searchParams.get('role') === 'editor' ? 'editor' : 'client', 600);
+    setAuthCookie(response, 'destination', signInDestination(request.nextUrl.searchParams.get('next')), 600);
     return response;
   }
   if (action !== 'callback') return new Response(null, { status: 404 });
 
   const role = request.cookies.get(authCookie('workspace'))?.value === 'editor' ? 'editor' : 'client';
-  const response = NextResponse.redirect(`${applicationOrigin()}/app?role=${role}`, { headers: privateHeaders });
+  const destination = signInDestination(request.cookies.get(authCookie('destination'))?.value ?? null);
+  const response = NextResponse.redirect(`${applicationOrigin()}${destination}`, { headers: privateHeaders });
+  setAuthCookie(response, 'destination', '', 0);
   setAuthCookie(response, 'workspace', '', 0);
   setAuthCookie(response, 'oauth', '', 0);
   const [expected, verifier, nonce] = (request.cookies.get(authCookie('oauth'))?.value ?? '').split('.');
@@ -46,5 +49,6 @@ export async function POST(request: NextRequest, context: Context) {
   setAuthCookie(response, 'session', '', 0);
   setAuthCookie(response, 'oauth', '', 0);
   setAuthCookie(response, 'workspace', '', 0);
+  setAuthCookie(response, 'destination', '', 0);
   return response;
 }

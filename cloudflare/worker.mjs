@@ -4,7 +4,7 @@ export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from '../.open-ne
 export default {
   fetch: nextWorker.fetch,
   // Invoke the same authenticated worker endpoint as the local background process.
-  // Missing settings make the schedule a no-op; the demo needs no external services.
+  // Missing legacy provider settings make the schedule a no-op. Simulated escrow uses no worker.
   async scheduled(_event, env, ctx) {
     if (!env.APP_ORIGIN || !env.DATABASE_URL || !env.GOOGLE_OAUTH_CLIENT_ID ||
         !env.GOOGLE_OAUTH_CLIENT_SECRET || !env.RAZORPAY_KEY_ID ||

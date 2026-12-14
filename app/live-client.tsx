@@ -8,99 +8,69 @@ import { transferMedia, type MediaSlot, type MediaTransfer } from '../lib/media-
 export async function postJson<T>(path: string, body: object): Promise<T> {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await response.json().catch(() => null);
-  if (!data) throw new Error('The server could not respond. Please try again.');
-  if (!response.ok) throw new Error(data.error || 'The request failed.');
+  if (response.status === 401) { window.location.assign('/login'); throw new Error('Sign in again to continue.'); }
+  if (!data || !response.ok) throw new Error(data?.error || 'The server could not save this change. Please try again.');
   return data;
-}
-
-type CheckoutOptions = { key: string; order_id: string; amount: number; currency: string; name: string;
-  handler: () => void; modal: { ondismiss: () => void } };
-type CheckoutWindow = Window & { Razorpay?: new (options: CheckoutOptions) => { open: () => void } };
-let script: Promise<void> | undefined;
-
-async function checkoutScript() {
-  if ((window as CheckoutWindow).Razorpay) return;
-  script ??= new Promise<void>((resolve, reject) => {
-    const tag = document.createElement('script');
-    tag.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    tag.async = true;
-    tag.onload = () => resolve();
-    tag.onerror = () => { tag.remove(); script = undefined; reject(new Error('Could not load secure checkout.')); };
-    document.head.append(tag);
-  });
-  await script;
-}
-
-export async function openCheckout(id: string) {
-  await checkoutScript();
-  const Razorpay = (window as CheckoutWindow).Razorpay;
-  if (!Razorpay) throw new Error('Could not load secure checkout.');
-  const order = await postJson<{ key: string; orderId: string; amount: number }>('/api/projects', { action: 'checkout', id });
-  await new Promise<void>((resolve, reject) => {
-    try {
-      new Razorpay({ key: order.key, order_id: order.orderId, amount: order.amount, currency: 'INR', name: 'Kriv',
-        handler: resolve, modal: { ondismiss: resolve } }).open();
-    } catch { reject(new Error('Could not open secure checkout.')); }
-  });
-  await postJson('/api/projects', { action: 'verify-payment', id });
 }
 
 type Kind = 'source' | 'preview' | 'final';
 
-export function UploadPanel({ projectId, source, onDone }: { projectId: string; source: boolean; onDone: () => Promise<void> }) {
+export function UploadPanel({ projectId, source, onDone, onBusyChange }: {
+  projectId: string; source: boolean; onDone: () => Promise<void>; onBusyChange?: (busy: boolean) => void;
+}) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [completed, setCompleted] = useState<Partial<Record<Kind, { file: File; id: string }>>>({});
-  const transfers = useRef<Partial<Record<Kind, { file: File; transfer: MediaTransfer }>>>({});
+  const completed = useRef(new Map<File, string>());
+  const transfers = useRef(new Map<File, MediaTransfer>());
 
   async function upload(file: File, kind: Kind) {
-    if (!(file instanceof File) || !file.size) throw new Error('Choose a non-empty file.');
-    const existing = completed[kind];
-    if (existing?.file === file) return existing.id;
-    const label = kind === 'source' ? 'Footage' : kind === 'preview' ? 'Preview' : 'Clean final';
-    setStatus(`${label} · 0%`);
-    let pending = transfers.current[kind];
-    if (!pending || pending.file !== file) {
+    const done = completed.current.get(file);
+    if (done) return done;
+    let transfer = transfers.current.get(file);
+    if (!transfer) {
       const slot = await postJson<MediaSlot>('/api/media', { action: 'start', projectId, kind, name: file.name, size: file.size });
-      pending = { file, transfer: { slot, parts: [] } };
-      transfers.current[kind] = pending;
+      transfer = { slot, parts: [] }; transfers.current.set(file, transfer);
     }
-    const id = await transferMedia(projectId, pending.transfer, file, postJson,
-      percentage => setStatus(`${label} · ${percentage}%`));
-    setCompleted(previous => ({ ...previous, [kind]: { file, id } }));
+    const id = await transferMedia(projectId, transfer, file, postJson, percentage => setStatus(`${file.name} · ${percentage}%`));
+    completed.current.set(file, id);
     return id;
   }
 
   return <form className="form-stack upload-panel" onSubmit={async event => {
-    event.preventDefault();
-    if (busy) return;
-    const form = new FormData(event.currentTarget);
-    setError('');
-    setBusy(true);
+    event.preventDefault(); if (busy) return;
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    const files = source ? form.getAll('source') : [form.get('preview'), form.get('final')];
+    if (files.some(file => !(file instanceof File) || !file.size)) { setError('Choose non-empty files.'); return; }
+    setError(''); setBusy(true); onBusyChange?.(true);
     try {
-      if (source) {
-        await upload(form.get('source') as File, 'source');
-      } else {
+      if (source) { for (const file of files) await upload(file as File, 'source'); }
+      else {
         const previewId = await upload(form.get('preview') as File, 'preview');
         const finalId = await upload(form.get('final') as File, 'final');
         await postJson('/api/media', { action: 'submit', projectId, previewId, finalId });
       }
-      await onDone();
-      setStatus(source ? 'Footage uploaded.' : 'Cut submitted.');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Upload failed.');
-      setStatus('');
-    } finally { setBusy(false); }
+      setStatus(source ? 'Files saved in cloud storage.' : 'Version published for client review.');
+      element.reset(); completed.current.clear(); transfers.current.clear();
+      try { await onDone(); }
+      catch { setError('The files were saved, but the project could not refresh. Use Refresh to reload its saved state.'); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Upload failed.'); setStatus(''); }
+    finally { setBusy(false); onBusyChange?.(false); }
   }}>
-    {source ? <label className="form-field">Source footage · MP4 or ZIP<input type="file" name="source" accept=".mp4,.zip" required disabled={busy} /></label> : <>
-      <label className="form-field">Watermarked preview · MP4<input type="file" name="preview" accept=".mp4" required disabled={busy} /></label>
-      <p className="quiet">Export H.264 with the watermark burned in. The buyer can see this copy during review.</p>
-      <label className="form-field">Clean final · MP4<input type="file" name="final" accept=".mp4" required disabled={busy} /></label>
+    {source ? <>
+      <label className="form-field">Source files<input type="file" name="source" accept=".mp4,.zip" multiple required disabled={busy}/></label>
+      <p className="quiet">MP4 or ZIP · up to 2 GB per file. You can select several files.</p>
+    </> : <>
+      <label className="form-field">Review export · MP4<input type="file" name="preview" accept=".mp4" required disabled={busy}/></label>
+      <p className="quiet">Use a separate H.264 review export with your watermark burned in. Up to 200 MB.</p>
+      <label className="form-field">Clean final · MP4<input type="file" name="final" accept=".mp4" required disabled={busy}/></label>
+      <p className="quiet">Up to 2 GB. Both files are verified in storage before this version is published. The client's final download stays locked until approval.</p>
     </>}
     {status && <p role="status" className="quiet">{status}</p>}
-    {error && <p role="alert" className="error">{error}</p>}
-    <button className="button button-dark" disabled={busy} type="submit"><Upload size={18} />{source ? 'Upload footage' : 'Submit cut for review'}</button>
+    {busy && <p className="quiet">Keep this page open until the transfer finishes.</p>}
+    {error && <p role="alert" className="error">{error} Your completed parts can be retried here; after refreshing, reselect the files to start again.</p>}
+    <button className="button button-dark" disabled={busy} type="submit"><Upload size={17}/>{busy ? 'Transferring…' : source ? 'Upload source files' : 'Publish version for review'}</button>
   </form>;
 }
 
@@ -108,25 +78,20 @@ export function ProfileForm({ profile, onSave }: { profile: (Editor & { enabled:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return <form className="form-stack" onSubmit={async event => {
-    event.preventDefault();
-    const body = Object.fromEntries(new FormData(event.currentTarget));
-    setBusy(true);
-    setError('');
-    try {
-      await postJson('/api/workspace', body);
-      await onSave();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save your profile.'); }
+    event.preventDefault(); setBusy(true); setError('');
+    try { await postJson('/api/workspace', Object.fromEntries(new FormData(event.currentTarget))); await onSave(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save your profile.'); }
     finally { setBusy(false); }
   }}>
-    {profile && <p className="quiet">{profile.enabled ? 'Profile is listed in the directory.' : `Your profile is pending payment onboarding. Profile ID ${profile.id}`}</p>}
-    <label className="form-field">City<input name="city" defaultValue={profile?.city} required maxLength={70} /></label>
+    <p className="quiet">Your profile appears in Find editors. Clients can send you real projects; payments use simulated escrow.</p>
+    <label className="form-field">City<input name="city" defaultValue={profile?.city} required maxLength={70}/></label>
     <label className="form-field">Specialty<select name="category" defaultValue={profile?.category} required>{categories.slice(1).map(item => <option key={item}>{item}</option>)}</select></label>
-    <label className="form-field">Languages, separated by commas<input name="languages" placeholder="Hindi, English" defaultValue={profile?.languages.join(', ')} required maxLength={150} /></label>
-    <label className="form-field">Fixed starting price in rupees<input name="rate" type="number" min={500} max={100000} defaultValue={profile?.rate} required /></label>
-    <label className="form-field">Portfolio title<input name="portfolio" defaultValue={profile?.portfolio} required maxLength={80} /></label>
-    <label className="form-field">Public portfolio link<input name="portfolioUrl" type="url" defaultValue={profile?.portfolioUrl} required /></label>
-    <label className="form-field">About your work<textarea name="about" rows={3} defaultValue={profile?.about} required maxLength={650} /></label>
+    <label className="form-field">Languages<input name="languages" placeholder="Hindi, English" defaultValue={profile?.languages.join(', ')} required maxLength={150}/></label>
+    <label className="form-field">Project price in rupees<input name="rate" type="number" min={500} max={100000} defaultValue={profile?.rate} required/></label>
+    <label className="form-field">Portfolio title<input name="portfolio" defaultValue={profile?.portfolio} required maxLength={80}/></label>
+    <label className="form-field">Portfolio link<input name="portfolioUrl" type="url" defaultValue={profile?.portfolioUrl} required/></label>
+    <label className="form-field">About your work<textarea name="about" rows={3} defaultValue={profile?.about} required maxLength={650}/></label>
     {error && <p role="alert" className="error">{error}</p>}
-    <button className="button button-dark" disabled={busy} type="submit">Save editor profile</button>
+    <button className="button button-dark" disabled={busy} type="submit">{busy ? 'Saving…' : 'Save and list my profile'}</button>
   </form>;
 }

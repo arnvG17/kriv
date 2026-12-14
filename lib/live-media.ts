@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { query, transaction } from './database';
+import type { DatabaseClient } from './database';
 import { RequestError } from './http';
 import { configuration } from './config/environment';
 import { abortMultipart, createMultipart, finishMultipart, headObject, multipartEtag, R2_PART_SIZE, signDownload, signPart, validateParts, verifyMediaHeader } from './server/r2';
@@ -9,7 +10,7 @@ import { appendEvent, editorCanAccessSource, liveProject, participant, uuid, typ
 type Kind = 'source' | 'preview' | 'final';
 type Upload = { id: string; project_id: string; version: number; kind: Kind; object_name: string; content_type: string;
   expected_size: string; generation: string | null; checksum: string | null;
-  storage_provider: string; provider_upload_id: string | null; created_at: Date };
+  storage_provider: string; provider_upload_id: string | null; created_at: Date; original_name?: string };
 
 function requireR2() {
   if (!configuration().services.find(service => service.id === 'media')?.configured) {
@@ -24,9 +25,11 @@ function r2Upload(upload: Upload) {
 
 function canUpload(project: LiveProject, user: LiveUser, kind: Kind) {
   participant(project, user, kind === 'source' ? 'buyer' : 'editor');
-  const allowed = kind === 'source' ? ['offered', 'brief'] : ['funded', 'revision'];
+  const allowed = kind === 'source' ? ['offered', 'brief', 'funded', 'revision'] : ['funded', 'revision'];
   if (!allowed.includes(project.stage)) throw new RequestError('Uploads are closed for this stage.', 409);
-  if (kind !== 'source' && (project.settlement !== 'held' || !project.hold_until || project.hold_until <= new Date())) {
+  const held = project.payment_mode === 'simulated' ? !!project.simulated_funded_at && project.settlement === 'held'
+    : project.settlement === 'held' && !!project.hold_until && project.hold_until > new Date();
+  if (kind !== 'source' && !held) {
     throw new RequestError('The payment hold needs review.', 409);
   }
 }
@@ -49,9 +52,10 @@ export async function startUpload(projectId: string, user: LiveUser, kind: unkno
   if (Number(recent.rows[0].count) >= 10) throw new RequestError('Upload limit reached. Try again later.', 429);
   const uploadId = await createMultipart(objectName, contentType);
   try {
-    await query(`INSERT INTO kriv_uploads(id,project_id,version,kind,object_name,content_type,expected_size,storage_provider,provider_upload_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7,'r2',$8)`,
-    [id, projectId, kind === 'source' ? 0 : project.version + 1, kind, objectName, contentType, size, uploadId]);
+    await query(`INSERT INTO kriv_uploads(id,project_id,version,kind,object_name,content_type,expected_size,storage_provider,provider_upload_id,original_name)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'r2',$8,$9)`,
+    [id, projectId, kind === 'source' ? 0 : project.version + 1, kind, objectName, contentType, size, uploadId,
+      String(fileName).replace(/[\u0000-\u001f/\\]/g, '_').slice(-180)]);
   } catch (error) {
     await abortMultipart(objectName, uploadId).catch(() => {});
     throw error;
@@ -109,8 +113,12 @@ export async function completeUpload(projectId: string, user: LiveUser, id: unkn
     const locked = await liveProject(projectId, client, true);
     canUpload(locked, user, upload.kind);
     if (upload.kind !== 'source' && upload.version !== locked.version + 1) throw new RequestError('The review version changed.', 409);
-    await query('UPDATE kriv_uploads SET generation=$2,checksum=$2,provider_upload_id=NULL WHERE id=$1 AND (generation IS NULL OR generation=$2)', [upload.id, etag], client);
-    if (upload.kind === 'source') await query('UPDATE kriv_projects SET source_upload_id=$2 WHERE id=$1', [projectId, upload.id], client);
+    const recorded = await query('UPDATE kriv_uploads SET generation=$2,checksum=$2,provider_upload_id=NULL WHERE id=$1 AND generation IS NULL RETURNING id', [upload.id, etag], client);
+    if (!recorded.rowCount) return upload.id;
+    if (upload.kind === 'source') {
+      await query('UPDATE kriv_projects SET source_upload_id=$2 WHERE id=$1', [projectId, upload.id], client);
+      await appendEvent(projectId, 'source_upload', upload.original_name ?? 'Source footage', client);
+    }
     return upload.id;
   });
 }
@@ -121,6 +129,9 @@ export async function submitDelivery(projectId: string, user: LiveUser, previewI
   }
   await transaction(async client => {
     const project = await liveProject(projectId, client, true);
+    participant(project, user, 'editor');
+    const existing = await query('SELECT version FROM kriv_submissions WHERE project_id=$1 AND preview_id=$2 AND final_id=$3', [projectId, previewId, finalId], client);
+    if (existing.rowCount) return;
     canUpload(project, user, 'final');
     const version = project.version + 1;
     const { rows } = await query<Upload>('SELECT * FROM kriv_uploads WHERE project_id=$1 AND version=$2 AND id IN($3,$4) AND generation IS NOT NULL',
@@ -132,16 +143,18 @@ export async function submitDelivery(projectId: string, user: LiveUser, previewI
     }
     r2Upload(preview);
     r2Upload(final);
+    await verifyObject(preview);
+    await verifyObject(final);
     await query('INSERT INTO kriv_submissions(project_id,version,preview_id,final_id) VALUES($1,$2,$3,$4)', [projectId, version, previewId, finalId], client);
     await query("UPDATE kriv_projects SET stage='review',version=$2 WHERE id=$1", [projectId, version], client);
     await appendEvent(projectId, 'submit', null, client);
   });
 }
 
-async function deliveryUpload(project: LiveProject, kind: Kind) {
+async function deliveryUpload(project: LiveProject, kind: Kind, client?: DatabaseClient, sourceId?: string) {
   const { rows: [upload] } = kind === 'source'
-    ? await query<Upload>("SELECT * FROM kriv_uploads WHERE id=$1 AND project_id=$2 AND kind='source'", [project.source_upload_id, project.id])
-    : await query<Upload>(`SELECT u.* FROM kriv_submissions s JOIN kriv_uploads u ON u.id=s.${kind}_id WHERE s.project_id=$1 AND s.version=$2`, [project.id, project.version]);
+    ? await query<Upload>("SELECT * FROM kriv_uploads WHERE id=$1 AND project_id=$2 AND kind='source'", [sourceId ?? project.source_upload_id, project.id], client)
+    : await query<Upload>(`SELECT u.* FROM kriv_submissions s JOIN kriv_uploads u ON u.id=s.${kind}_id WHERE s.project_id=$1 AND s.version=$2`, [project.id, project.version], client);
   if (!upload?.generation) throw new RequestError('File not available.', 404);
   return upload;
 }
@@ -149,7 +162,8 @@ async function deliveryUpload(project: LiveProject, kind: Kind) {
 async function downloadUrl(upload: Upload) {
   await verifyObject(upload);
   const inline = upload.kind === 'preview';
-  const name = upload.kind === 'source' ? `kriv-source.${upload.content_type === 'application/zip' ? 'zip' : 'mp4'}` : 'kriv-final.mp4';
+  const name = (upload.original_name ?? (upload.kind === 'source' ? `kriv-source.${upload.content_type === 'application/zip' ? 'zip' : 'mp4'}` : 'kriv-final.mp4'))
+    .replace(/[^a-zA-Z0-9._ -]/g, '_');
   return signDownload(upload.object_name, upload.content_type,
     inline ? 'inline' : `attachment; filename="${name}"`, (inline ? 15 : 3) * 60);
 }
@@ -161,18 +175,32 @@ async function verifyObject(upload: Upload) {
       metadata.ContentType !== upload.content_type) throw new RequestError('The finalized file is unavailable or has changed.', 409);
 }
 
-export async function preflightFinal(project: LiveProject) {
-  await verifyObject(await deliveryUpload(project, 'final'));
+export async function preflightFinal(project: LiveProject, client?: DatabaseClient) {
+  const upload = await deliveryUpload(project, 'final', client);
+  await verifyObject(upload);
+  return upload.id;
 }
 
-export async function authorizeDelivery(projectId: string, user: LiveUser, kind: Kind) {
+export async function preflightSource(project: LiveProject, client?: DatabaseClient) {
+  await verifyObject(await deliveryUpload(project, 'source', client));
+}
+
+export async function authorizeDelivery(projectId: string, user: LiveUser, kind: Kind, version?: number, sourceId?: string) {
   const project = await liveProject(projectId);
   const role = participant(project, user);
-  if (kind === 'final' && (role !== 'buyer' || project.stage !== 'released' || !['pending', 'settled'].includes(project.settlement ?? ''))) {
+  if (sourceId && !uuid.test(sourceId)) throw new RequestError('File not found.', 404);
+  const chosen = version ?? project.version;
+  if (kind !== 'source' && (!Number.isInteger(chosen) || chosen < 1 || chosen > project.version)) throw new RequestError('Version not found.', 404);
+  if (kind === 'final' && role === 'buyer' && (project.stage !== 'released' || chosen !== (project.approved_version ?? project.version) ||
+      !['pending', 'settled'].includes(project.settlement ?? '') || (project.payment_mode === 'simulated' && !project.simulated_released_at))) {
     throw new RequestError('The final is locked.', 403);
   }
   if (kind === 'source' && role === 'editor' && !editorCanAccessSource(project)) {
     throw new RequestError('Source footage is locked.', 403);
   }
-  return downloadUrl(await deliveryUpload(project, kind));
+  const upload = await deliveryUpload({ ...project, version: chosen }, kind, undefined, sourceId);
+  if (kind === 'final' && role === 'buyer' && project.payment_mode === 'simulated' && upload.id !== project.approved_final_id) {
+    throw new RequestError('The final does not match the approved delivery.', 409);
+  }
+  return downloadUrl(upload);
 }

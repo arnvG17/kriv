@@ -5,9 +5,9 @@ import { OAuth2Client } from 'google-auth-library';
 import { Pool } from '@neondatabase/serverless';
 import { NextRequest } from 'next/server';
 import { GET, POST } from '../app/api/auth/[action]/route';
-import { getLiveUser, signIn } from '../lib/live-auth';
+import { getLiveUser, signIn, signInDestination } from '../lib/live-auth';
 
-test('Google callback creates an account and hashed session, preserves editor choice, and sign-out revokes it', async () => {
+test('Google callback creates an account and hashed session, restores the project destination, and sign-out revokes it', async () => {
   const settings = { APP_ORIGIN: 'https://kriv.example', DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv',
     GOOGLE_OAUTH_CLIENT_ID: 'test-client', GOOGLE_OAUTH_CLIENT_SECRET: 'test-secret' };
   const saved = { ...process.env };
@@ -38,10 +38,13 @@ test('Google callback creates an account and hashed session, preserves editor ch
     const cookie = login.headers.get('set-cookie')!;
     const oauth = /__Host-kriv_oauth=([^;]+)/.exec(cookie)![1];
     const callback = new NextRequest(`https://kriv.example/api/auth/callback?code=provider-code&state=${url.searchParams.get('state')}`, {
-      headers: { cookie: `__Host-kriv_oauth=${oauth}; __Host-kriv_workspace=editor` },
+      headers: { cookie: `__Host-kriv_oauth=${oauth}; __Host-kriv_workspace=editor; __Host-kriv_destination=${encodeURIComponent('/app?project=project-id&tab=files')}` },
     });
     const response = await GET(callback, { params: Promise.resolve({ action: 'callback' }) });
-    assert.equal(response.headers.get('location'), 'https://kriv.example/app?role=editor');
+    assert.equal(response.headers.get('location'), 'https://kriv.example/app?project=project-id&tab=files');
+    assert.equal(signInDestination('//evil.example/app'), '/app');
+    assert.equal(signInDestination('/app/../login'), '/app');
+    assert.equal(signInDestination('/app?project=123&tab=files'), '/app?project=123&tab=files');
     const session = /__Host-kriv_session=([^;]+)/.exec(response.headers.get('set-cookie')!)![1];
     const hash = createHash('sha256').update(session).digest('hex');
     assert.ok(sessions.has(hash));

@@ -5,7 +5,7 @@ import { authorizeDelivery } from '../../../../lib/live-media';
 
 export const runtime = 'nodejs';
 
-/** Only authenticated real projects pass through here. Demo media is public sample artwork. */
+/** Every playback and download is scoped to a real project participant. */
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
   if (!isLive()) return new Response('Connected delivery is not configured.', { status: 503, headers });
@@ -13,7 +13,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     const { id } = await context.params;
     const user = await requireLiveUser(request);
     const kind = request.nextUrl.searchParams.get('preview') === '1' ? 'preview' : request.nextUrl.searchParams.has('source') ? 'source' : 'final';
-    const url = await authorizeDelivery(id, user, kind);
+    const version = request.nextUrl.searchParams.has('v') ? Number(request.nextUrl.searchParams.get('v')) : undefined;
+    const sourceId = request.nextUrl.searchParams.get('file') ?? undefined;
+    const url = await authorizeDelivery(id, user, kind, version, sourceId);
     return new Response(null, { status: 302, headers: { ...headers, Location: url } });
   } catch (error) {
     return new Response(error instanceof RequestError ? error.message : 'Delivery is temporarily unavailable.',

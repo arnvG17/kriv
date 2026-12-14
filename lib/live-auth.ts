@@ -8,6 +8,11 @@ export type LiveUser = { id: string; name: string; email: string };
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const randomToken = () => randomBytes(32).toString('base64url');
+export function signInDestination(value: string | null) {
+  if (!value || !value.startsWith('/app')) return '/app';
+  try { const url = new URL(value, applicationOrigin()); return url.origin === applicationOrigin() && url.pathname === '/app' ? `${url.pathname}${url.search}` : '/app'; }
+  catch { return '/app'; }
+}
 export function safeEqual(left: string, right: string) {
   const a = Buffer.from(left);
   const b = Buffer.from(right);

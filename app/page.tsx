@@ -1,8 +1,6 @@
-import { redirect } from 'next/navigation';
-import { configuration } from '../lib/config/environment';
-
-export const dynamic = 'force-dynamic';
+import { ArtHouse } from '../components/landing/art-house';
+import './landing.css';
 
 export default function Home() {
-  redirect(configuration().defaultPath);
+  return <ArtHouse />;
 }

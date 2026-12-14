@@ -24,8 +24,18 @@ export type Project = {
   sourceUrl?: string;
   hasSource?: boolean;
   sellerPaise?: number;
-  demoMedia?: import('./demo/media-rules').DemoMedia;
+  paymentMode?: 'live' | 'simulated';
+  fundedAt?: string;
+  releasedAt?: string;
+  approvedVersion?: number;
+  buyerName?: string;
+  sourceFiles?: ProjectFile[];
+  submissions?: { version: number; previewName: string; finalName: string; finalSize: number }[];
+  notes?: ReviewNote[];
 };
+
+export type ProjectFile = { id: string; name: string; size: number; type: string };
+export type ReviewNote = { id: string; version: number; seconds: number; text: string; resolved: boolean; author: string; at: string };
 
 export const stageLabels: Record<Stage, string> = {
   offered: 'Awaiting editor', declined: 'Declined', brief: 'Awaiting funding', funded: 'In progress', review: 'Ready for review', revision: 'Revision requested',

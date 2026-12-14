@@ -1,17 +1,12 @@
-import Link from 'next/link';
-import { ArrowUpRight, Clapperboard, Sparkles, ShieldCheck } from 'lucide-react';
+import { ArrowRight, ShieldCheck } from 'lucide-react';
 
-export function LoginEntry({ demo, connected = false, signInStatus }: { demo: boolean; connected?: boolean; signInStatus?: string }) {
-  const destination = (role: string) => demo ? `/demo?role=${role}` : connected ? `/api/auth/login?role=${role}` : '/login?sign_in=unavailable';
-  return <main className="entry-shell">
-    <header className="setup-header"><Link href="/" className="setup-logo">kriv.</Link><Link className="button button-outline" href={demo ? '/login' : '/demo'}>{demo ? 'Real sign in' : 'Try demo'}</Link></header>
-    <section className="entry-intro"><span className="eyebrow">GOOD PEOPLE. GREAT CUTS.</span><h1>Your next big thing.<br /><em>Starts with a cut.</em></h1><p>One place to brief, create, review and get paid. Which side of the timeline are you on?</p></section>
-    {!demo && signInStatus === 'failed' && <p className="error" role="alert">Google sign-in did not complete. Choose your role below to try again.</p>}
-    {!demo && (!connected || signInStatus === 'unavailable') && <p className="error" role="alert">Sign-in is temporarily unavailable. Please try again later. You can explore the demo while we connect the service.</p>}
-    <div className="entry-roles">
-      <Link href={destination('client')} className="entry-role client"><Sparkles size={36}/><span className="eyebrow">I HAVE THE VISION</span><h2>I’m a client.</h2><p>Find your editor. Share footage. Leave frame-specific feedback and approve the final.</p><strong>{demo ? 'Enter client demo' : 'Client sign in with Google'} <ArrowUpRight/></strong></Link>
-      <Link href={destination('editor')} className="entry-role editor"><Clapperboard size={36}/><span className="eyebrow">I MAKE THE MAGIC</span><h2>I’m an editor.</h2><p>Your briefs, source files, deliveries and revision notes. All in your own workspace.</p><strong>{demo ? 'Enter editor demo' : 'Editor sign in with Google'} <ArrowUpRight/></strong></Link>
-    </div>
-    <p className="entry-footnote"><ShieldCheck size={18}/>{demo ? 'No account needed. Real local files and review tools; simulated roles and payments.' : 'Your first Google sign-in creates your Kriv account. The same account can hire editors and take editing jobs.'}</p>
-  </main>;
+export function LoginEntry({ connected, signInStatus, next = '/app' }: { connected: boolean; signInStatus?: string; next?: string }) {
+  return <main className="work-login"><a href="/" className="work-brand">kriv<span>.</span></a><section className="work-login-card">
+    <span className="eyebrow">THE NEXT CUT STARTS HERE</span><h1>Your work.<br/>One workspace.</h1><p>Share footage, review edits, and deliver the final together.</p>
+    {connected ? <a className="button button-dark work-google" href={`/api/auth/login?next=${encodeURIComponent(next)}`}><span aria-hidden="true">G</span>Continue with Google<ArrowRight size={18}/></a> : <><button className="button button-dark work-google" disabled>Google sign-in unavailable</button><p className="error" role="alert">The workspace owner needs to finish connecting sign-in. Please try again once setup is complete.</p></>}
+    {connected && signInStatus === 'failed' && <p className="error" role="alert">Sign-in did not complete. Continue with Google to try again.</p>}
+    {connected && signInStatus === 'unavailable' && <p className="error" role="alert">The workspace could not connect. Please try again.</p>}
+    <p className="work-login-note">Your first sign-in creates your account. One account can hire editors and take editing jobs.</p>
+    <div className="work-login-footnote"><ShieldCheck size={17}/><span>Private projects and real file sharing. Payments use simulated escrow; no real money moves.</span></div>
+  </section></main>;
 }

@@ -1,39 +1,24 @@
 import assert from 'node:assert/strict';
 
-// Run against a preview with no provider keys. No writes to external services.
+// Run against an unconfigured local server. No external writes or fake sign-in.
 const origin = process.argv[2] ?? 'http://127.0.0.1:8787';
-const request = (path, init = {}) => fetch(new URL(path, origin), { ...init, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-
-for (const path of ['/demo', '/login', '/demo?role=client', '/demo?role=editor', '/dev']) {
+const request = (path, init = {}) => fetch(new URL(path, origin), { ...init, redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+const login = await request('/login');
+assert.equal(login.status, 200);
+const html = await login.text();
+assert.ok(html.includes('Google sign-in unavailable'));
+assert.ok(!html.includes('Try demo'));
+for (const path of ['/demo','/demo?role=editor','/dev']) {
   const response = await request(path);
-  assert.equal(response.status, 200, path);
-  const html = await response.text();
-  assert.ok(html.includes(path === '/demo' || path === '/login' ? 'I’m a client.' : path === '/dev' ? 'Needs setup' : 'Open media review demo'), path);
+  assert.ok([303,307].includes(response.status), path);
+  assert.equal(new URL(response.headers.get('location'), origin).pathname, '/app');
 }
 const app = await request('/app');
-assert.ok([303, 307].includes(app.status));
+assert.ok([303,307].includes(app.status));
 assert.equal(new URL(app.headers.get('location'), origin).pathname, '/login');
-const failure = await request('/login?sign_in=failed');
-assert.equal(failure.status, 200);
-const loginHtml = await failure.text();
-assert.ok(loginHtml.includes('Google sign-in did not complete'));
-assert.ok(!loginHtml.includes('Dev workspace'));
-
-for (const path of ['/api/projects', '/api/workspace', '/api/delivery/demo-forged']) {
-  const response = await request(path, { headers: { cookie: 'kriv_mode=demo; kriv_session=fake' } });
+for (const path of ['/api/projects','/api/workspace','/api/delivery/11111111-1111-1111-1111-111111111111']) {
+  const response = await request(path, { headers: { cookie: 'kriv_session=fake' } });
   assert.equal(response.status, 503, path);
 }
-const mutation = await request('/api/projects?mode=demo', { method: 'POST',
-  headers: { origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'demo-forged', action: 'approve' }) });
-assert.equal(mutation.status, 503);
-const login = await request('/api/auth/login');
-assert.ok([303, 307].includes(login.status));
-assert.equal(new URL(login.headers.get('location'), origin).pathname, '/login');
-
-for (const name of ['preview', 'final']) {
-  const response = await request(`/demo-media/${name}.mp4`);
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type'), /video\/mp4/);
-  assert.ok((await response.arrayBuffer()).byteLength > 1000);
-}
-console.log('PASS: customer sign-in, visible OAuth failure, demo/setup pages, missing-key redirects, real API isolation, and sample media.');
+for (const name of ['preview','final']) assert.equal((await request(`/demo-media/${name}.mp4`)).status, 404);
+console.log('PASS: real login boundary, retired demo/setup redirects, authenticated API isolation, and no sample media.');

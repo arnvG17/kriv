@@ -32,8 +32,10 @@ export function configuration(env: Environment = process.env) {
     Number.isInteger(hours) && hours >= 1 && hours <= 720;
   return {
     workspaceReady: database && auth,
-    checkoutReady: database && auth && media && payments && operations && env.KRIV_PAYMENTS_ENABLED === 'true',
-    defaultPath: env.KRIV_MODE === 'demo' ? '/demo' : '/app',
+    // This workspace permits simulated escrow only, even if old provider keys remain.
+    checkoutReady: false,
+    simulatedCheckoutReady: database && auth && media,
+    defaultPath: '/app',
     services: [
       { id: 'database', name: 'Neon PostgreSQL', configured: database, description: 'Users, sessions, projects and the payment ledger.' },
       { id: 'auth', name: 'Google sign-in + sign-out', configured: auth, description: 'Verified identities and revocable private sessions.' },

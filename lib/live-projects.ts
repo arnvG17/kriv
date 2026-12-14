@@ -1,16 +1,18 @@
 import type { DatabaseClient as PoolClient } from './database';
 import { query, transaction } from './database';
 import { categories, type Editor } from './editors';
-import { RequestError, required } from './http';
+import { RequestError } from './http';
 import type { LiveUser } from './live-auth';
 import { nextStage, type Project, type ProjectAction, type ProjectEvent, type Stage } from './projects';
 
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export type LiveProject = {
   id: string; buyer_id: string; editor_id: string; title: string; brief: string; source_url: string | null; source_upload_id: string | null;
-  amount_paise: number; seller_paise: number; linked_account: string; stage: Stage; version: number;
+  amount_paise: number; seller_paise: number; linked_account: string | null; stage: Stage; version: number;
   order_id: string | null; payment_id: string | null; transfer_id: string | null; refund_id: string | null;
   settlement: Project['settlement'] | null; hold_until: Date | null; order_attempted_at: Date | null; created_at: Date;
+  payment_mode: 'live' | 'simulated'; simulated_funded_at: Date | null; simulated_released_at: Date | null;
+  approved_version: number | null; approved_final_id: string | null;
 };
 
 type EditorRow = { user_id: string; name: string; city: string; category: string; languages: string[]; amount_paise: number;
@@ -25,7 +27,7 @@ function editorFrom(row: EditorRow): Editor {
 }
 
 export async function directory() {
-  const result = await query<EditorRow>(`${editorQuery} WHERE e.enabled AND e.linked_account IS NOT NULL ORDER BY e.updated_at DESC LIMIT 150`);
+  const result = await query<EditorRow>(`${editorQuery} WHERE e.enabled ORDER BY e.updated_at DESC LIMIT 150`);
   return result.rows.map(editorFrom);
 }
 
@@ -62,10 +64,10 @@ export async function saveEditorProfile(userId: string, body: Record<string, unk
   const title = shortText(body.portfolio, 80, 'a portfolio title');
   const portfolio = safeUrl(body.portfolioUrl);
   const about = shortText(body.about, 650, 'a short profile');
-  await query(`INSERT INTO kriv_editors(user_id,city,category,languages,amount_paise,portfolio_title,portfolio_url,about)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(user_id) DO UPDATE SET city=excluded.city,category=excluded.category,
+  await query(`INSERT INTO kriv_editors(user_id,city,category,languages,amount_paise,portfolio_title,portfolio_url,about,enabled)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) ON CONFLICT(user_id) DO UPDATE SET city=excluded.city,category=excluded.category,
     languages=excluded.languages,amount_paise=excluded.amount_paise,portfolio_title=excluded.portfolio_title,
-    portfolio_url=excluded.portfolio_url,about=excluded.about,updated_at=now()`, [userId, city, category, spoken, rate * 100, title, portfolio, about]);
+    portfolio_url=excluded.portfolio_url,about=excluded.about,enabled=true,updated_at=now()`, [userId, city, category, spoken, rate * 100, title, portfolio, about]);
   return editorProfile(userId);
 }
 
@@ -87,20 +89,32 @@ export async function appendEvent(id: string, action: ProjectEvent['action'], no
 }
 
 export async function liveProjects(user: LiveUser): Promise<Project[]> {
-  const { rows } = await query<LiveProject & { editor_name: string; events: ProjectEvent[] }>(`SELECT p.*,u.name as editor_name,
-    COALESCE((SELECT json_agg(json_build_object('action',e.action,'note',e.note,'at',e.at) ORDER BY e.id) FROM kriv_events e WHERE e.project_id=p.id),'[]') AS events
-    FROM kriv_projects p JOIN kriv_users u ON u.id=p.editor_id WHERE p.buyer_id=$1 OR p.editor_id=$1 ORDER BY p.created_at DESC LIMIT 100`, [user.id]);
+  const { rows } = await query<LiveProject & { editor_name: string; buyer_name: string; events: ProjectEvent[];
+    source_files: NonNullable<Project['sourceFiles']>; submissions: NonNullable<Project['submissions']>; notes: NonNullable<Project['notes']> }>(`SELECT p.*,u.name as editor_name,b.name as buyer_name,
+    COALESCE((SELECT json_agg(json_build_object('action',e.action,'note',e.note,'at',e.at) ORDER BY e.id) FROM kriv_events e WHERE e.project_id=p.id),'[]') AS events,
+    COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',COALESCE(a.original_name,'Source file'),'size',a.expected_size,'type',a.content_type) ORDER BY a.created_at)
+      FROM kriv_uploads a WHERE a.project_id=p.id AND a.kind='source' AND a.generation IS NOT NULL),'[]') AS source_files,
+    COALESCE((SELECT json_agg(json_build_object('version',s.version,'previewName',COALESCE(v.original_name,'Review copy'),'finalName',COALESCE(f.original_name,'Final export'),'finalSize',f.expected_size) ORDER BY s.version)
+      FROM kriv_submissions s JOIN kriv_uploads v ON v.id=s.preview_id JOIN kriv_uploads f ON f.id=s.final_id WHERE s.project_id=p.id),'[]') AS submissions,
+    COALESCE((SELECT json_agg(json_build_object('id',n.id,'version',n.version,'seconds',n.seconds,'text',n.body,'resolved',n.resolved,'author',a.name,'at',n.created_at) ORDER BY n.created_at,n.id)
+      FROM kriv_review_notes n JOIN kriv_users a ON a.id=n.author_id WHERE n.project_id=p.id),'[]') AS notes
+    FROM kriv_projects p JOIN kriv_users u ON u.id=p.editor_id JOIN kriv_users b ON b.id=p.buyer_id
+    WHERE p.buyer_id=$1 OR p.editor_id=$1 ORDER BY p.created_at DESC LIMIT 100`, [user.id]);
   return rows.map(row => {
     const relationship = participant(row, user);
     const canSeeSource = relationship === 'buyer' || editorCanAccessSource(row);
     return { id: row.id, editorId: row.editor_id, editorName: row.editor_name, title: row.title, brief: row.brief, amountPaise: row.amount_paise,
       stage: row.stage, version: row.version, createdAt: row.created_at.toISOString(), events: row.events, relationship, sellerPaise: row.seller_paise,
       settlement: row.settlement ?? undefined, holdUntil: row.hold_until?.toISOString(), sourceUrl: canSeeSource ? row.source_url ?? undefined : undefined,
-      hasSource: !!(canSeeSource && row.source_upload_id) };
+      hasSource: !!row.source_upload_id, buyerName: row.buyer_name, paymentMode: row.payment_mode,
+      fundedAt: row.simulated_funded_at?.toISOString(), releasedAt: row.simulated_released_at?.toISOString(), approvedVersion: row.approved_version ?? undefined,
+      sourceFiles: canSeeSource ? row.source_files : [], submissions: row.submissions, notes: row.notes };
   });
 }
 
 export function editorCanAccessSource(project: LiveProject) {
+  if (project.payment_mode === 'simulated') return !!project.simulated_funded_at &&
+    ['funded','review','revision','released'].includes(project.stage) && ['held','settled'].includes(project.settlement ?? '');
   return !!project.transfer_id && ['held', 'releasing', 'pending', 'settled'].includes(project.settlement ?? '') &&
     ['funded', 'review', 'revision', 'releasing', 'released'].includes(project.stage);
 }
@@ -111,12 +125,12 @@ export async function createLiveProject(user: LiveUser, body: Record<string, unk
   const title = shortText(body.title, 80, 'a project title');
   const brief = shortText(body.brief, 1000, 'a project brief');
   const source = safeUrl(body.sourceUrl, true);
-  const bps = Number(required('KRIV_COMMISSION_BPS'));
+  const bps = Number(process.env.KRIV_COMMISSION_BPS ?? '1200');
   if (!Number.isInteger(bps) || bps < 0 || bps > 3000) throw new Error('Commission must be between 0 and 3000 basis points.');
   return transaction(async client => {
-    const result = await query<{ id: string }>(`INSERT INTO kriv_projects(buyer_id,editor_id,title,brief,source_url,amount_paise,seller_paise,linked_account,stage)
-      SELECT $1,user_id,$3,$4,$5,amount_paise,amount_paise-round(amount_paise*$6::numeric/10000)::integer,linked_account,'offered'
-      FROM kriv_editors WHERE user_id=$2 AND enabled AND linked_account IS NOT NULL RETURNING id`, [user.id, editor, title, brief, source, bps], client);
+    const result = await query<{ id: string }>(`INSERT INTO kriv_projects(buyer_id,editor_id,title,brief,source_url,amount_paise,seller_paise,linked_account,stage,payment_mode)
+      SELECT $1,user_id,$3,$4,$5,amount_paise,amount_paise-round(amount_paise*$6::numeric/10000)::integer,NULL,'offered','simulated'
+      FROM kriv_editors WHERE user_id=$2 AND enabled RETURNING id`, [user.id, editor, title, brief, source, bps], client);
     const id = result.rows[0]?.id;
     if (!id) throw new RequestError('This editor is currently unavailable.', 409);
     await appendEvent(id, 'create', null, client);
@@ -131,6 +145,7 @@ export async function liveProjectAction(user: LiveUser, id: string, action: Proj
   await transaction(async client => {
     const row = await liveProject(id, client, true);
     participant(row, user, role);
+    if (action === 'approve' && row.payment_mode === 'simulated') throw new RequestError('Use the verified escrow approval operation.', 409);
     const target = nextStage(row, action, version);
     if (!target) throw new RequestError('The project changed. Refresh and check the latest version.', 409);
     if (action === 'approve' && (row.settlement !== 'held' || !row.hold_until || row.hold_until <= new Date())) {

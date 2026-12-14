@@ -1,9 +1,10 @@
 import { configuration } from '../lib/config/environment';
 
 const config = configuration();
-for (const service of config.services) {
+for (const service of config.services.filter(service => ['database', 'auth', 'media'].includes(service.id))) {
   console.log(`${service.configured ? 'CONFIGURED' : 'MISSING'}  ${service.name}`);
 }
 console.log(`Workspace: ${config.workspaceReady ? 'configured' : 'setup required'}`);
-console.log(`Checkout: ${config.checkoutReady ? 'enabled' : 'disabled'}`);
-console.log('Demo: always available at /demo. No credentials are printed or connection attempts made.');
+console.log('Real-money payments: disabled. Razorpay credentials and a payment worker are not required.');
+console.log(`Escrow simulation: ${config.simulatedCheckoutReady ? 'ready' : 'needs database, Google sign-in and R2'}. Real-money checkout is disabled.`);
+console.log('No credentials are printed or connection attempts made.');

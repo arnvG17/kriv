@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "kriv" }],
-  "vars": { "KRIV_MODE": "live", "KRIV_PAYMENTS_ENABLED": "false", "KRIV_COMMISSION_BPS": "1200" },
+  "vars": { "KRIV_PAYMENTS_ENABLED": "false", "KRIV_COMMISSION_BPS": "1200" },
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true }
 }

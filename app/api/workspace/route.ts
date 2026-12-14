@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isLive, privateHeaders, RequestError, sameOrigin } from '../../../lib/http';
-import { getLiveUser, requireLiveUser } from '../../../lib/live-auth';
+import { requireLiveUser } from '../../../lib/live-auth';
 import { directory, editorProfile, saveEditorProfile } from '../../../lib/live-projects';
 
 export const runtime = 'nodejs';
@@ -8,11 +8,11 @@ export const runtime = 'nodejs';
 export async function GET(request: NextRequest) {
   if (!isLive()) return NextResponse.json({ error: 'Connected workspace is not configured.' }, { status: 503, headers: privateHeaders });
   try {
-    const user = await getLiveUser(request);
-    const [editors, profile] = await Promise.all([directory(), user ? editorProfile(user.id) : null]);
+    const user = await requireLiveUser(request);
+    const [editors, profile] = await Promise.all([directory(), editorProfile(user.id)]);
     return NextResponse.json({ mode: 'live', user, editors, profile }, { headers: privateHeaders });
-  } catch {
-    return NextResponse.json({ mode: 'live', error: 'The marketplace could not load.' }, { status: 503, headers: privateHeaders });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof RequestError ? error.message : 'The workspace could not load.' }, { status: error instanceof RequestError ? error.status : 503, headers: privateHeaders });
   }
 }
 

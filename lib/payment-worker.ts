@@ -67,6 +67,7 @@ async function refund(project: LiveProject) {
 async function processCommand(command: Command) {
   try {
     const project = await liveProject(command.project_id);
+    if (project.payment_mode === 'simulated') throw new Error('Simulated escrow cannot enter the provider worker.');
     await (command.operation === 'release' ? release(project, command) : refund(project));
     await query('UPDATE kriv_outbox SET done_at=now(),lease_until=NULL,last_error=NULL WHERE project_id=$1 AND operation=$2 AND lease_token=$3',
       [command.project_id, command.operation, command.lease_token]);
@@ -81,6 +82,7 @@ async function processCommand(command: Command) {
 }
 
 export async function reconcileProject(project: LiveProject) {
+  if (project.payment_mode === 'simulated') return;
   if (project.stage === 'brief') return reconcileFunding(project);
   if (!project.transfer_id) return;
   const transfer = await fetchTransfer(project);
@@ -102,7 +104,7 @@ export async function runWorker() {
     else retrying += 1;
   }
   const { rows } = await query<LiveProject>(`WITH pending AS (
-    SELECT id FROM kriv_projects WHERE order_id IS NOT NULL AND (
+    SELECT id FROM kriv_projects WHERE payment_mode='live' AND order_id IS NOT NULL AND (
       stage='brief' OR (stage='released' AND settlement IN ('pending','settled')) OR stage IN ('funded','review','revision','disputed'))
       AND (reconciled_at IS NULL OR reconciled_at<now()-interval '3 minutes')
     ORDER BY reconciled_at NULLS FIRST LIMIT 6 FOR UPDATE SKIP LOCKED)
@@ -115,6 +117,7 @@ export async function queueRefund(id: string, note: string) {
   if (!uuid.test(id) || !note || note.length > 1000) throw new RequestError('A project and a resolution note are required.');
   await transaction(async client => {
     const project = await liveProject(id, client, true);
+    if (project.payment_mode === 'simulated') throw new RequestError('Simulated projects cannot use provider refunds.', 409);
     if (project.stage !== 'disputed' || !project.payment_id || !project.transfer_id) throw new RequestError('Only a funded dispute can be refunded here.', 409);
     await query("UPDATE kriv_projects SET stage='refunding',settlement='refunding' WHERE id=$1", [id], client);
     await query(`INSERT INTO kriv_outbox(project_id,operation) VALUES ($1,'refund')`, [id], client);
@@ -124,6 +127,7 @@ export async function queueRefund(id: string, note: string) {
 
 export async function resolveWithRelease(id: string, note: string) {
   const candidate = await liveProject(id);
+  if (candidate.payment_mode === 'simulated') throw new RequestError('Simulated projects require client approval, not a provider release.', 409);
   if (candidate.stage !== 'disputed' || candidate.version < 1 || !candidate.hold_until || candidate.hold_until <= new Date()) {
     throw new RequestError('Release requires a disputed job with a locked submission and a current hold.', 409);
   }

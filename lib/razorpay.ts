@@ -13,6 +13,7 @@ export type RazorTransfer = { id: string; recipient: string; source: string; amo
 export type RazorRefund = { id: string; status: string; payment_id: string; amount: number };
 
 export async function razor<T>(path: string, method = 'GET', body?: unknown, headers?: Record<string, string>) {
+  if (method !== 'GET') throw new RequestError('Real-money payment operations are disabled. Use simulated escrow.', 403);
   const auth = Buffer.from(`${required('RAZORPAY_KEY_ID')}:${required('RAZORPAY_KEY_SECRET')}`).toString('base64');
   const response = await fetch(`https://api.razorpay.com/v1${path}`, {
     method, headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json', ...headers },
@@ -76,6 +77,7 @@ export function verifyOrder(project: LiveProject, order: RazorOrder) {
 }
 
 export async function reconcileFunding(project: LiveProject) {
+  if (project.payment_mode === 'simulated') return;
   if (!project.order_id || project.stage !== 'brief') return;
   if (process.env.KRIV_HOLD_HOURS === undefined) throw new Error('Set KRIV_HOLD_HOURS to your provider-approved window.');
   const hours = Number(process.env.KRIV_HOLD_HOURS);
@@ -103,6 +105,7 @@ export async function reconcileFunding(project: LiveProject) {
 }
 
 export async function fetchTransfer(project: LiveProject) {
+  if (project.payment_mode === 'simulated') throw new Error('Simulated projects have no provider transfer.');
   if (!project.transfer_id) throw new Error('Transfer has not been verified.');
   const transfer = await razor<RazorTransfer>(`/transfers/${project.transfer_id}`);
   if (transfer.id !== project.transfer_id || !matchesTransfer(project, transfer)) throw new Error('Provider transfer changed.');

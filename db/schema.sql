@@ -113,4 +113,26 @@ CREATE TABLE IF NOT EXISTS kriv_outbox (
   PRIMARY KEY (project_id, operation)
 );
 
+-- Existing provider-backed projects keep their payment history and rules.
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS payment_mode text NOT NULL DEFAULT 'live' CHECK (payment_mode IN ('live','simulated'));
+ALTER TABLE kriv_projects ALTER COLUMN linked_account DROP NOT NULL;
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS simulated_funded_at timestamptz;
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS simulated_released_at timestamptz;
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS approved_version integer;
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS approved_final_id uuid REFERENCES kriv_uploads(id);
+ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS original_name text;
+
+CREATE TABLE IF NOT EXISTS kriv_review_notes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL,
+  version integer NOT NULL,
+  author_id uuid NOT NULL REFERENCES kriv_users(id),
+  seconds double precision NOT NULL CHECK (seconds >= 0 AND seconds <= 86400),
+  body text NOT NULL CHECK (length(body) BETWEEN 1 AND 1000),
+  resolved boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (project_id,version) REFERENCES kriv_submissions(project_id,version)
+);
+CREATE INDEX IF NOT EXISTS kriv_review_notes_project ON kriv_review_notes(project_id,version,created_at);
+
 COMMIT;
