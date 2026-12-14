@@ -13,7 +13,7 @@ const projectId = '11111111-1111-1111-1111-111111111111';
 
 function setup() {
   const saved = { ...process.env };
-  Object.assign(process.env, { DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+  Object.assign(process.env, { MEDIA_STORAGE_PROVIDER: 'r2', DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
     R2_PRIVATE_BUCKET: 'kriv-test', R2_ACCESS_KEY_ID: 'test-key', R2_SECRET_ACCESS_KEY: 'test-secret' });
   const project: LiveProject = { id: projectId, buyer_id: buyer.id, editor_id: editor.id, title: 'Actual project', brief: 'A brief',
     source_url: null, source_upload_id: '22222222-2222-2222-2222-222222222222', amount_paise: 100000, seller_paise: 88000,
@@ -57,7 +57,7 @@ function setup() {
   const network = mock.method(globalThis, 'fetch', async () => { throw new Error('Simulation must not contact a payment provider'); });
   return { project, preview, final, calls, storage, network,
     missing(value: boolean) { missingFinal = value; }, changed(value: boolean) { changedFinal = value; },
-    restore() { for (const method of [connection, read, storage, network]) method.mock.restore(); for (const key of ['DATABASE_URL','CLOUDFLARE_ACCOUNT_ID','R2_PRIVATE_BUCKET','R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY']) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } },
+    restore() { for (const method of [connection, read, storage, network]) method.mock.restore(); for (const key of ['MEDIA_STORAGE_PROVIDER','DATABASE_URL','CLOUDFLARE_ACCOUNT_ID','R2_PRIVATE_BUCKET','R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY']) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } },
   };
 }
 

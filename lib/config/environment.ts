@@ -1,4 +1,5 @@
 /** Server-only configuration. Never send environment values to the browser. */
+import { selectedStorageProvider, storageConfigured } from './storage';
 export type Environment = Record<string, string | undefined>;
 export type ServiceStatus = { id: string; name: string; configured: boolean; description: string };
 
@@ -22,9 +23,8 @@ function validDatabase(value: string | undefined) {
 export function configuration(env: Environment = process.env) {
   const database = validDatabase(env.DATABASE_URL);
   const auth = validOrigin(env.APP_ORIGIN) && present(env, 'GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET');
-  const media = /^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') &&
-    /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.R2_PRIVATE_BUCKET ?? '') &&
-    present(env, 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY');
+  const storageProvider = selectedStorageProvider(env);
+  const media = storageConfigured(storageProvider, env);
   const hours = Number(env.KRIV_HOLD_HOURS);
   const operations = (env.KRIV_WORKER_SECRET?.length ?? 0) >= 32 && (env.KRIV_OPS_SECRET?.length ?? 0) >= 32 &&
     env.KRIV_WORKER_SECRET !== env.KRIV_OPS_SECRET;
@@ -35,11 +35,12 @@ export function configuration(env: Environment = process.env) {
     // This workspace permits simulated escrow only, even if old provider keys remain.
     checkoutReady: false,
     simulatedCheckoutReady: database && auth && media,
+    storageProvider,
     defaultPath: '/app',
     services: [
       { id: 'database', name: 'Neon PostgreSQL', configured: database, description: 'Users, sessions, projects and the payment ledger.' },
       { id: 'auth', name: 'Google sign-in + sign-out', configured: auth, description: 'Verified identities and revocable private sessions.' },
-      { id: 'media', name: 'Cloudflare R2 video storage', configured: media, description: 'Private multipart video uploads and short-lived, authorized download links.' },
+      { id: 'media', name: storageProvider === 'r2' ? 'Cloudflare R2 video storage' : 'Backblaze B2 video storage', configured: media, description: 'Private multipart video uploads and short-lived, authorized download links.' },
       { id: 'payments', name: 'Razorpay Route', configured: payments, description: 'Held settlement, release verification and refunds.' },
       { id: 'operations', name: 'Background processing', configured: operations, description: 'Independent worker and operations secrets.' },
     ] satisfies ServiceStatus[],

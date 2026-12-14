@@ -1,5 +1,5 @@
 # Copy to .dev.vars for the local Cloudflare preview. Never commit actual secrets.
-# Google, Neon and R2 are required for the connected workspace.
+# Google, Neon and private B2 storage are required for the connected workspace.
 NEXTJS_ENV=development
 KRIV_PAYMENTS_ENABLED=false
 KRIV_COMMISSION_BPS=1200
@@ -7,8 +7,9 @@ APP_ORIGIN=http://127.0.0.1:8787
 DATABASE_URL=
 GOOGLE_OAUTH_CLIENT_ID=
 GOOGLE_OAUTH_CLIENT_SECRET=
-CLOUDFLARE_ACCOUNT_ID=
-R2_PRIVATE_BUCKET=kriv-videos-dev
-R2_ACCESS_KEY_ID=
-R2_SECRET_ACCESS_KEY=
+MEDIA_STORAGE_PROVIDER=b2
+B2_ENDPOINT=
+B2_BUCKET=
+B2_KEY_ID=
+B2_APPLICATION_KEY=
 # Simulated escrow needs no Razorpay credentials or payment worker.

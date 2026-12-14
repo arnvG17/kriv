@@ -5,7 +5,7 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { authorizeDelivery, startUpload, uploadPart } from '../lib/live-media';
 
 test('real media gates reject outsiders, wrong roles, expired holds and locked finals before touching R2', async () => {
-  const settings = { DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
+  const settings = { MEDIA_STORAGE_PROVIDER: 'r2', DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
     R2_PRIVATE_BUCKET: 'kriv-test', R2_ACCESS_KEY_ID: 'test-access', R2_SECRET_ACCESS_KEY: 'test-secret' };
   const saved = { ...process.env };
   Object.assign(process.env, settings);

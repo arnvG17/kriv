@@ -1,6 +1,6 @@
 # Kriv
 
-One connected workspace for clients and video editors. Google provides real sign-in, Neon stores accounts/projects/review notes, and private Cloudflare R2 stores the actual files. There is no browser-only workspace or sample-data fallback.
+One connected workspace for clients and video editors. Google provides real sign-in, Neon stores accounts/projects/review notes, and private Backblaze B2 stores the actual files. There is no browser-only workspace or sample-data fallback.
 
 Only payments are simulated. The two checkpoints follow a held-settlement workflow:
 
@@ -20,7 +20,7 @@ npm run db:migrate
 npm run dev -- --port 3100
 ```
 
-Open `http://127.0.0.1:3100/app`. The app requires a real Google session. Without configuration it displays an honest unavailable state. [SETUP.md](SETUP.md) has the exact Google and R2 steps; keep credentials out of chat and source control.
+Open `http://127.0.0.1:3100/app`. The app requires a real Google session. Without configuration it displays an honest unavailable state. [SETUP.md](SETUP.md) has the exact Google and B2 steps for local development and **https://kriv.kriv.workers.dev**; keep credentials out of chat and source control. The existing Neon database stays connected.
 
 ## Use
 
@@ -34,7 +34,7 @@ Open `http://127.0.0.1:3100/app`. The app requires a real Google session. Withou
 
 Every project has a stable URL with **Review / Files / Brief / Activity** tabs. The same Google account can hire on some projects and edit others; permissions come from project ownership, not a role toggle. Use two Google accounts to test the full exchange.
 
-Uploads use fixed 16 MiB multipart chunks sent directly to R2. Source/final limit: 2 GiB per file. Review copy limit: 200 MiB. MP4 decoding depends on the export; use browser-compatible H.264/AAC. Same-form retries reuse completed parts; refreshing requires reselecting files and a new transfer. Automatic watermark generation is not implemented; the UI requests the editor's actual review export. A watermark does not prevent screen capture.
+Uploads use fixed 16 MiB multipart chunks sent directly to private storage. B2 is the default; older R2 files retain their provider. New uploads record the bucket/endpoint and B2 file version, and approved downloads use that recorded version. Source/final limit: 2 GiB per file. Review copy limit: 200 MiB. MP4 decoding depends on the export; use browser-compatible H.264/AAC. Same-form retries reuse completed parts; refreshing requires reselecting files and a new transfer. Automatic watermark generation is not implemented; the UI requests the editor's actual review export. A watermark does not prevent screen capture.
 
 ## Configuration and verification
 
@@ -46,7 +46,7 @@ npm run typecheck
 npm run build
 ```
 
-Configuration checks do not contact providers. Integration checks connect to Neon and check the current schema, R2 bucket, and CORS; actual Google consent and cross-device media exchange require configured accounts and browser testing. Tests use isolated mocks and never replace application data sources.
+Configuration checks do not contact providers. Integration checks connect to Neon and check the current schema, selected storage bucket, B2 privacy, and CORS; actual Google consent and cross-device media exchange require configured accounts and browser testing. Run `npm run storage:config -- --apply --origin=https://kriv.kriv.workers.dev` after adding B2 credentials to merge the production CORS policy. Tests use isolated mocks and never replace application data sources.
 
 With an unconfigured local server running, `npm run test:smoke -- http://127.0.0.1:3100` checks login, retired route redirects, API isolation, and the absence of sample files. `/demo` and `/dev` only redirect to `/app`. `KRIV_MODE` no longer changes the application.
 
@@ -61,7 +61,8 @@ lib/live-auth.ts              OAuth PKCE/nonce/state and hashed, revocable sessi
 lib/live-projects.ts          Real directory, ownership, versions, and project state
 lib/escrow.ts                 Two-checkpoint simulation with storage-verified approval
 lib/review-notes.ts           Persistent version/timestamp feedback
-lib/live-media.ts             Private R2 transfer and delivery authorization
+lib/live-media.ts             Private transfer and delivery authorization
+lib/server/storage.ts         B2/R2 multipart adapter and versioned signed links
 lib/server/database/neon.ts   Request-scoped connection/transaction adapter
 db/schema.sql                 Repeatable migration preserving existing records
 tests/                        Escrow, authorization, auth, and transfer checks

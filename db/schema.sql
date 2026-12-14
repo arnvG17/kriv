@@ -121,6 +121,10 @@ ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS simulated_released_at timesta
 ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS approved_version integer;
 ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS approved_final_id uuid REFERENCES kriv_uploads(id);
 ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS original_name text;
+ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS storage_bucket text;
+ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS storage_endpoint text;
+ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS storage_version_id text;
+ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS completion_fingerprint text;
 
 CREATE TABLE IF NOT EXISTS kriv_review_notes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

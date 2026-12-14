@@ -47,7 +47,7 @@ flowchart LR
     S <-->|Accounts, sessions, projects, uploads, notes, test ledger| N[(Existing Neon database)]
     S -->|Permission-scoped temporary links| C
     S -->|Permission-scoped temporary links| E
-    C <-->|Actual source upload and permitted playback/download| R[(Private R2 storage)]
+    C <-->|Actual source upload and permitted playback/download| R[(Private Backblaze B2 storage)]
     E <-->|Actual source download and edited uploads| R
 ```
 
@@ -67,6 +67,8 @@ flowchart LR
 
 ## Connection status and limits
 
-On 14 December the migration was applied to the existing Neon database. The integration check passed for the account/media/review/escrow schema, and the connected project/version/note query executed successfully without inserting test records. Google OAuth and R2 credentials are still missing. Cloudflare's R2 console requires subscription activation before a bucket can be created. A passing code test is not evidence of working provider accounts. See [SETUP.md](../SETUP.md) for exact callback and CORS configuration. Local origin and the generated CORS policy are prepared for `http://127.0.0.1:3100`.
+On 14 December the existing Neon connection and account/media/review/escrow schema passed integration checks, and the connected project/version/note query executed successfully without inserting test records. B2 is now the default storage choice because the user cannot complete R2's billing activation. Neon remains the database. The additive B2 migration records each upload's destination, completion fingerprint, and provider version. Older R2 records retain their original provider; no files are moved automatically.
+
+The B2 adapter checks private bucket access, compares actual uploaded parts with the submitted transfer, and pins playback/approval/download to the recorded file version. Code tests cover lost completion responses, signed links, CORS merging, and approval checks. Google and B2 still need the user's credentials; an actual provider round trip cannot be claimed before setup. See [SETUP.md](../SETUP.md) for the manual account steps, production callback, and CORS helper. Production origin is `https://kriv.kriv.workers.dev`; local origin is `http://127.0.0.1:3100`.
 
 Current media support is MP4/ZIP sources up to 2 GiB, MP4 review exports up to 200 MiB, and MP4 finals up to 2 GiB. The editor prepares a separate watermarked review export; automatic watermark processing is not implemented. Video editing stays in external software. Failed transfers can retry in the same form; refresh requires file reselection and a new transfer.

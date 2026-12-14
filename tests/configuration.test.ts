@@ -29,7 +29,7 @@ test('rejects malformed URLs and non-HTTPS public origins', () => {
 });
 
 test('real-money checkout stays disabled even with complete credentials and an old enable flag', () => {
-  const settings = { ...core, CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), R2_PRIVATE_BUCKET: 'kriv-private-test',
+  const settings = { ...core, MEDIA_STORAGE_PROVIDER: 'r2', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), R2_PRIVATE_BUCKET: 'kriv-private-test',
     R2_ACCESS_KEY_ID: 'test-access', R2_SECRET_ACCESS_KEY: 'test-secret',
     RAZORPAY_KEY_ID: 'rzp_test_example', RAZORPAY_KEY_SECRET: 'fake', RAZORPAY_WEBHOOK_SECRET: 'fake',
     KRIV_HOLD_HOURS: '48', KRIV_WORKER_SECRET: 'w'.repeat(32), KRIV_OPS_SECRET: 'o'.repeat(32) };
@@ -51,4 +51,17 @@ test('status output never contains secret values', () => {
   const status = JSON.stringify(configuration(core));
   assert.ok(!status.includes(core.DATABASE_URL!));
   assert.ok(!status.includes(core.GOOGLE_OAUTH_CLIENT_SECRET!));
+});
+
+test('B2 is the default and needs its own endpoint, private bucket and application key', () => {
+  const settings = { ...core, B2_ENDPOINT: 'https://s3.us-west-004.backblazeb2.com', B2_BUCKET: 'kriv-media-test', B2_KEY_ID: 'b2-test-id', B2_APPLICATION_KEY: 'b2-test-secret' };
+  assert.equal(configuration(settings).storageProvider, 'b2');
+  assert.equal(configuration(settings).simulatedCheckoutReady, true);
+  for (const key of ['B2_ENDPOINT','B2_BUCKET','B2_KEY_ID','B2_APPLICATION_KEY']) assert.equal(configuration({ ...settings, [key]: '' }).simulatedCheckoutReady, false, key);
+  assert.equal(configuration({ ...settings, MEDIA_STORAGE_PROVIDER: 'unknown' }).simulatedCheckoutReady, false);
+  for (const endpoint of ['http://s3.us-west-004.backblazeb2.com', 'https://localhost', 'https://s3.us-west-004.backblazeb2.com.evil.example', 'https://s3.us-west-004.backblazeb2.com/path']) {
+    assert.equal(configuration({ ...settings, B2_ENDPOINT: endpoint }).simulatedCheckoutReady, false);
+  }
+  const status = JSON.stringify(configuration(settings));
+  assert.ok(!status.includes(settings.B2_KEY_ID) && !status.includes(settings.B2_APPLICATION_KEY));
 });

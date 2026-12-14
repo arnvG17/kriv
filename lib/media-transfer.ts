@@ -1,4 +1,4 @@
-/** Browser-to-R2 transfers. Only signed part URLs cross this boundary, never storage credentials. */
+/** Direct private-storage transfers. Only signed part URLs cross this boundary, never credentials. */
 export type MediaSlot = { id: string; partSize: number };
 export type MediaPart = { PartNumber: number; ETag: string };
 export type MediaTransfer = { slot: MediaSlot; parts: MediaPart[] };
@@ -25,7 +25,7 @@ export async function transferMedia(projectId: string, transfer: MediaTransfer, 
           credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(180_000) });
         if (!response.ok) throw new Error('The transfer was interrupted.');
         const etag = response.headers.get('etag');
-        if (!etag) throw new Error('R2 must expose the ETag header. Check the bucket CORS settings.');
+        if (!etag) throw new Error('Storage must expose the ETag header. Check the bucket CORS settings.');
         parts.push({ PartNumber: number, ETag: etag });
         uploaded = true;
         progress(Math.min(99, Math.floor(end * 100 / file.size)));
