@@ -41,7 +41,7 @@
     "playwright-core": "^1.66.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "wrangler": "^4.171.1"
+    "wrangler": "^4.175.0"
   },
   "engines": {
     "node": ">=22.13.0"
