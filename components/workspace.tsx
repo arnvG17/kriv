@@ -36,6 +36,7 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 export function Workspace() {
   const router = useRouter();
   const search = useSearchParams();
+  const role = search.get('role') === 'editor' ? 'editor' : 'client';
   const selectedId = search.get('project');
   const view = search.get('view') === 'editors' ? 'editors' : 'projects';
   const tab: Tab = tabs.includes(search.get('tab') as Tab) ? search.get('tab') as Tab : 'review';
@@ -47,7 +48,8 @@ export function Workspace() {
   const [error, setError] = useState('');
   const [synced, setSynced] = useState('');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(role === 'editor' ? 'editing' : 'hiring');
+  useEffect(() => { setFilter(role === 'editor' ? 'editing' : 'hiring'); }, [role]);
   const [dialog, setDialog] = useState<'new' | 'account' | 'profile' | 'checkout' | 'approve' | 'revision' | null>(null);
   const [chosenEditor, setChosenEditor] = useState('');
   const generation = useRef(0);
@@ -76,6 +78,7 @@ export function Workspace() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [uploading]);
 
+  const roleUrl = (value: string) => { const url = new URL(value, window.location.origin); if (!url.searchParams.has('role')) url.searchParams.set('role', role); return url.pathname + url.search; };
   const mutate: Mutation = async body => {
     if (locked) return false;
     setBusy(true); setError(''); generation.current += 1;
@@ -83,7 +86,7 @@ export function Workspace() {
       const result = await postJson<{ project: Project }>('/api/projects', { id: selected?.id, version: selected?.version, ...body });
       setProjects(previous => [result.project, ...previous.filter(item => item.id !== result.project.id)]);
       setSynced(new Date().toISOString());
-      if (body.action === 'create') router.push(projectUrl(result.project.id, 'files'));
+      if (body.action === 'create') router.push(roleUrl(projectUrl(result.project.id, 'files')));
       return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : 'The change could not be saved.';
@@ -93,13 +96,14 @@ export function Workspace() {
     } finally { setBusy(false); }
   };
   const closeDialog = () => { if (!locked) setDialog(null); };
-  const go = (url: string) => { if (!locked) { setError(''); if (!url.includes('project=')) setQuery(''); router.push(url); } };
+  const go = (url: string) => { if (!locked) { setError(''); if (!url.includes('project=')) setQuery(''); router.push(roleUrl(url)); } };
   const newProject = (editor = '') => { setChosenEditor(editor); setDialog('new'); };
 
-  return <div className="work-app">
+  return <div className="work-app" data-role={role}>
     <header className="work-header"><div className="work-header-inner">
       <button className="work-brand" disabled={locked} onClick={() => go('/app')}>kriv<span>.</span></button>
-      <nav aria-label="Main navigation"><button disabled={locked} className={view === 'projects' ? 'active' : ''} onClick={() => go('/app')}>Projects</button><button disabled={locked} className={view === 'editors' ? 'active' : ''} onClick={() => go('/app?view=editors')}>Find editors</button></nav>
+      <nav aria-label="Main navigation"><button disabled={locked} className={view === 'projects' ? 'active' : ''} onClick={() => go('/app')}>Projects</button>{role === 'client' ? <button disabled={locked} className={view === 'editors' ? 'active' : ''} onClick={() => go('/app?view=editors')}>Find editors</button> : <button disabled={locked || !account} onClick={() => setDialog('profile')}>My editor profile</button>}</nav>
+      <div className="work-role-switch" role="group" aria-label="Workspace role"><button disabled={locked} aria-pressed={role === 'client'} onClick={() => go('/app?role=client')}>Client Studio</button><button disabled={locked} aria-pressed={role === 'editor'} onClick={() => go('/app?role=editor')}>Editor Desk</button></div>
       <button className="work-account" disabled={locked || !account} onClick={() => setDialog('account')}>{account?.user.name.split(' ')[0] || 'Account'}</button>
     </div></header>
     <main className="work-main">
@@ -108,12 +112,12 @@ export function Workspace() {
       {ready && !account && <div className="work-empty"><h1>Workspace unavailable</h1><p>Your saved data could not be loaded. Retry the connection above.</p></div>}
       {ready && account && selectedId && !selected && <div className="work-empty"><FolderOpen size={30}/><h1>Project not found</h1><p>It may belong to another account.</p><button className="button button-dark" onClick={() => go('/app')}>Back to projects</button></div>}
       {ready && account && !selectedId && view === 'projects' && <>
-        <div className="work-heading"><div><span className="eyebrow">YOUR WORKSPACE</span><h1>Projects</h1><p>Footage, feedback, and the next cut. All in one place.</p></div><button className="button button-dark" onClick={() => newProject()}><Plus size={17}/>New project</button></div>
+        <div className="work-heading"><div><span className="eyebrow">{role === 'editor' ? 'YOUR CRAFT. YOUR SPACE.' : 'YOUR IDEAS. IN GOOD HANDS.'}</span><h1>{role === 'editor' ? 'Editor Desk' : 'Client Studio'}</h1><p>{role === 'editor' ? 'Your commissions, your cuts and your next creative chapter.' : 'Your footage, your collaborators and your next big idea.'}</p></div>{role === 'client' ? <button className="button button-dark" onClick={() => newProject()}><Plus size={17}/>New project</button> : <button className="button button-dark" onClick={() => setDialog('profile')}>My editor profile<ArrowRight size={17}/></button>}</div>
         <div className="work-toolbar"><label className="work-search"><Search size={17}/><input aria-label="Search projects" placeholder="Search your projects" value={query} onChange={event => setQuery(event.target.value)}/></label><select aria-label="Filter projects" value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All projects</option><option value="hiring">I'm hiring</option><option value="editing">I'm editing</option><option value="completed">Completed</option></select></div>
         <div className="work-projects">{projects.filter(project => project.title.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'hiring' && project.relationship === 'buyer' || filter === 'editing' && project.relationship === 'editor' || filter === 'completed' && project.stage === 'released')).map(project => <button className="work-project-row" key={project.id} onClick={() => go(projectUrl(project.id, project.version ? 'review' : 'files'))}>
           <span className="work-file-icon"><FileVideo size={24}/></span><span className="work-project-title"><strong>{project.title}</strong><small>{project.relationship === 'editor' ? `Editing for ${project.buyerName}` : `With ${project.editorName}`} · {money(project.amountPaise)}{project.version > 0 && ` · v${project.version}`}</small></span><span className={`work-status work-status-${project.stage}`}>{stageLabels[project.stage]}</span><ArrowRight size={18}/>
         </button>)}</div>
-        {!projects.length && <div className="work-empty"><FolderOpen size={32}/><h2>Your next project starts here.</h2><p>Create a project with an editor, then upload the footage.</p><button className="button button-dark" onClick={() => newProject()}>Create project</button></div>}
+        {!projects.length && <div className="work-empty"><FolderOpen size={32}/><h2>{role === 'editor' ? 'The next great cut is yours.' : 'Your next project starts here.'}</h2><p>{role === 'editor' ? 'Publish your editor profile so clients can discover your work and send you a brief.' : 'Create a project with an editor, then upload the footage.'}</p><button className="button button-dark" onClick={() => role === 'editor' ? setDialog('profile') : newProject()}>{role === 'editor' ? 'Set up my profile' : 'Create project'}</button></div>}
         {!!projects.length && !projects.some(project => project.title.toLowerCase().includes(query.toLowerCase()) && (filter === 'all' || filter === 'hiring' && project.relationship === 'buyer' || filter === 'editing' && project.relationship === 'editor' || filter === 'completed' && project.stage === 'released')) && <p className="work-empty">No projects match these filters.</p>}
       </>}
       {ready && account && !selectedId && view === 'editors' && <>
@@ -137,7 +141,7 @@ export function Workspace() {
       </>}
       {synced && <footer className="work-sync"><span>{uploading ? 'Uploading actual files to private storage…' : `Last synced ${new Intl.DateTimeFormat('en-IN', { timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(synced))}`}</span><button disabled={locked} className="text-button" onClick={() => void refresh().catch(reason => setError(reason.message))}><RefreshCw size={13}/>Refresh</button></footer>}
     </main>
-    {dialog === 'account' && account && <Modal title={account.user.name} close={closeDialog}><p className="quiet">{account.user.email}</p><button className="button button-outline" onClick={() => setDialog('profile')}>{account.profile ? 'Edit editor profile' : 'Work as an editor'}</button><form action="/api/auth/logout" method="post"><button className="text-button" type="submit">Sign out</button></form></Modal>}
+    {dialog === 'account' && account && <Modal title={account.user.name} close={closeDialog}><p className="quiet">{account.user.email}</p>{account.user.email.endsWith('@example.invalid') && <form action="/api/auth/dummy" method="post" className="form-stack"><button className="button button-dark" name="role" value="client">Switch to dummy client</button><button className="button button-outline" name="role" value="editor">Switch to dummy editor</button></form>}<button className="button button-outline" onClick={() => setDialog('profile')}>{account.profile ? 'Edit editor profile' : 'Work as an editor'}</button><form action="/api/auth/logout" method="post"><button className="text-button" type="submit">Sign out</button></form></Modal>}
     {dialog === 'profile' && account && <Modal title="Your editor profile" close={closeDialog}><ProfileForm profile={account.profile} onSave={async () => { await refresh(); setDialog(null); }}/></Modal>}
     {dialog === 'new' && account && <Modal title="New project" close={closeDialog}>
       {!account.editors.some(editor => editor.id !== account.user.id) ? <><p>No other editors are listed yet. Have your editor sign in and create their profile, then refresh the directory.</p><button className="button button-outline" onClick={async () => { try { await refresh(); } catch (reason) { setError((reason as Error).message); } }}>Refresh editors</button></> : <form className="form-stack" onSubmit={async event => { event.preventDefault(); if (await mutate({ ...Object.fromEntries(new FormData(event.currentTarget)), action: 'create' })) setDialog(null); }}>
@@ -171,9 +175,9 @@ function ProjectAction({ project, busy, mutate, open, openFiles }: { project: Pr
 
 function ProjectFiles({ project, onDone, onBusyChange }: { project: Project; onDone: () => Promise<void>; onBusyChange: (busy: boolean) => void }) {
   const editor = project.relationship === 'editor';
-  return <div className="work-file-sections"><section className="work-card"><h2>Source footage</h2><p className="quiet">Original files shared for this project.</p>{project.sourceFiles?.map(file => <div className="work-file-row" key={file.id}><FileVideo size={22}/><div><strong>{file.name}</strong><small>{bytes(file.size)} · Saved in cloud storage</small></div><a className="button button-outline" href={`/api/delivery/${project.id}?source=1&file=${file.id}`}><Download size={15}/><span>Download</span></a></div>)}
+  return <div className="work-file-sections"><section className="work-card"><h2>Source footage</h2><p className="quiet">Source files shared for this project.</p>{project.sourceFiles?.map(file => <div className="work-file-row" key={file.id}><FileVideo size={22}/><div><strong>{file.name}</strong><small>{file.mock ? 'Mock clip · For testing' : `${bytes(file.size)} · Saved in cloud storage`}</small></div><a className="button button-outline" href={`/api/delivery/${project.id}?source=1&file=${file.id}`} download={file.mock ? file.name : undefined}><Download size={15}/><span>Download</span></a></div>)}
     {!project.sourceFiles?.length && <p className="quiet">{project.hasSource && editor ? 'Source footage is saved. Downloads unlock after the client completes test checkout.' : 'No source files uploaded yet.'}</p>}
-    {!editor && ['offered','brief','funded','revision'].includes(project.stage) && <UploadPanel projectId={project.id} source onDone={onDone} onBusyChange={onBusyChange}/>}
+    {!editor && ['offered','brief','funded','revision'].includes(project.stage) && <UploadPanel projectId={project.id} source canUseMockSource={project.canUseMockSource} onDone={onDone} onBusyChange={onBusyChange}/>}
     </section><section className="work-card"><h2>Edited versions</h2>{!project.submissions?.length && <p className="quiet">The editor's uploaded versions will appear here.</p>}{project.submissions?.map(cut => <div className="work-file-row" key={cut.version}><FileVideo size={22}/><div><strong>Version {cut.version} · {cut.finalName}</strong><small>{bytes(cut.finalSize)}{cut.version === project.approvedVersion ? ' · Approved' : ''}</small></div>{editor || project.stage === 'released' && cut.version === (project.approvedVersion ?? project.version) ? <a className="button button-outline" href={`/api/delivery/${project.id}?v=${cut.version}`}><Download size={15}/>Final</a> : <span className="quiet"><LockKeyhole size={15}/>After approval</span>}</div>)}
     {editor && ['funded','revision'].includes(project.stage) && <><h3>Upload version {project.version + 1}</h3><UploadPanel key={project.version} projectId={project.id} source={false} onDone={onDone} onBusyChange={onBusyChange}/></>}
     </section></div>;

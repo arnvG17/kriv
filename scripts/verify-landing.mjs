@@ -28,7 +28,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', message => { if (message.type() === 'error' || (message.type() === 'warning' && message.text().includes('scrollcraft'))) errors.push(`${message.text()} ${JSON.stringify(message.location())}`); });
     page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
-    await page.goto(origin, { waitUntil: 'networkidle' });
+    await page.goto(new URL('/about', origin).href, { waitUntil: 'networkidle' });
     if (variant.javaScriptEnabled !== false) {
       await page.locator('.craft-site[data-motion-ready="true"]').waitFor();
       await page.evaluate(() => document.fonts.ready);

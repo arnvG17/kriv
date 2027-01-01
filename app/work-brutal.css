@@ -1,0 +1,81 @@
+/* Shared identity for the role entrance, sign-in and connected workspace. */
+.role-entry,.work-login,.work-app { --paper:#f5f2e9; --lime:#d6f55a; --purple:#c7aff0; --orange:#ff8857; --ink:#20211e; color:var(--ink); background:var(--paper); }
+.role-entry { min-height:100svh; padding:0 clamp(20px,4vw,64px); overflow:clip; }
+.role-masthead,.login-masthead { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:26px 0; border-bottom:2px solid var(--ink); }
+.role-logo { display:inline-flex; gap:10px; align-items:center; color:var(--ink); font:700 45px/1 var(--heading); letter-spacing:-3px; text-decoration:none; }
+.role-logo > svg { width:37px; height:37px; padding:6px; border:2px solid var(--ink); background:var(--lime); box-shadow:3px 3px 0 var(--ink); transform:rotate(-8deg); }
+.role-logo > span { color:#72529b; margin-left:-9px; }
+.role-masthead > span { font-size:10px; font-weight:800; letter-spacing:.1em; }
+.role-masthead > a:last-child,.login-back { display:inline-flex; align-items:center; gap:8px; font-size:12px; font-weight:800; text-decoration:none; }
+.role-intro { padding:44px 0 35px; }
+.role-intro > p { display:flex; align-items:center; gap:9px; font-size:10px; font-weight:800; letter-spacing:.08em; }
+.role-intro h1 { font-size:clamp(44px,6.7vw,100px); letter-spacing:-.07em; margin:20px 0; }
+.role-intro h1 > span { display:inline-block; background:var(--orange); padding:0 12px 6px; border:2px solid var(--ink); transform:rotate(-3deg); }
+.role-intro > div { display:flex; justify-content:space-between; align-items:center; }
+.role-intro > div p { font-size:13px; line-height:1.8; }
+.role-intro > div > svg { width:42px; height:42px; }
+.role-choices { display:grid; grid-template-columns:1fr 1fr; gap:28px; padding-bottom:12px; }
+.role-choice { position:relative; overflow:hidden; display:block; border:2px solid var(--ink); box-shadow:7px 7px 0 var(--ink); text-decoration:none; padding:clamp(25px,3vw,45px); isolation:isolate; transition:transform 180ms,box-shadow 180ms; }
+.role-client { background:var(--lime); }.role-editor { background:var(--purple); }
+.role-choice-top { display:flex; justify-content:space-between; align-items:center; gap:15px; font-size:9px; font-weight:800; letter-spacing:.08em; }
+.role-choice-top svg { width:29px; height:29px; }
+.role-choice h2 { font-size:clamp(62px,7.8vw,120px); letter-spacing:-.075em; line-height:.95; margin:35px 0 25px; }
+.role-choice h2 > span { display:inline-block; position:relative; }
+.role-choice h2 > span::after { content:''; position:absolute; bottom:-7px; left:0; width:100%; height:5px; background:var(--ink); transform:rotate(-3deg); }
+.role-choice > p { font-size:14px; line-height:1.8; position:relative; z-index:1; }
+.role-choice-foot { display:flex; justify-content:space-between; align-items:center; border-top:2px solid var(--ink); margin-top:35px; padding-top:20px; font-size:14px; }
+.role-choice-foot > svg { width:30px; height:30px; }
+.role-orbit { position:absolute; z-index:-1; right:7%; top:22%; font:700 clamp(150px,17vw,260px)/1 var(--heading); color:#20211e16; transform:rotate(-15deg); }
+.role-footer { display:flex; justify-content:space-between; gap:20px; padding:30px 0; font-size:10px; }.role-footer > span:last-child { font-weight:800; letter-spacing:.05em; }
+@media(hover:hover) { .role-choice:hover { transform:translate(-3px,-4px); box-shadow:10px 11px 0 var(--ink); }.role-choice:hover .role-orbit { transform:rotate(6deg); }.role-orbit { transition:transform 300ms; } }
+.role-choice:active { transform:translate(3px,3px); box-shadow:2px 2px 0 var(--ink); }
+.work-login { padding:0 clamp(20px,4vw,64px) 50px; }
+.login-composition { display:grid; grid-template-columns:1.1fr 1fr; max-width:1200px; margin:65px auto 0; border:2px solid var(--ink); box-shadow:8px 8px 0 var(--ink); }
+.login-poster { position:relative; background:var(--lime); padding:45px; overflow:hidden; border-right:2px solid var(--ink); }
+.login-editor .login-poster { background:var(--purple); }
+.login-poster > span { font-size:10px; font-weight:800; letter-spacing:.08em; }
+.login-poster h1 { font-size:clamp(65px,8vw,115px); letter-spacing:-.075em; line-height:.95; margin:65px 0 35px; position:relative; z-index:1; }
+.login-poster > p { font-size:14px; line-height:1.9; max-width:300px; position:relative; z-index:1; }
+.login-poster-symbol { position:absolute; bottom:25px; right:-25px; width:200px; height:200px; color:#20211e16; transform:rotate(-20deg); }
+.work-login-card { width:auto; margin:0; padding:45px; background:var(--paper); }
+.login-role-label { display:inline-block; padding:7px 10px; border:1.5px solid var(--ink); background:var(--orange); font-size:10px; font-weight:800; letter-spacing:.08em; }
+.work-login-card h2 { font-size:clamp(36px,4vw,55px); letter-spacing:-.06em; margin:25px 0 20px; }
+.work-login-card > p,.work-login-footnote { color:#4e5146; }
+.work-login .button,.work-app .button { border:2px solid var(--ink); border-radius:0; box-shadow:3px 3px 0 var(--ink); font-weight:800; min-height:45px; transition:transform 160ms,box-shadow 160ms; }
+.work-login .button-dark,.work-app .button-dark { background:var(--lime); color:var(--ink); border-color:var(--ink); }
+.work-login .button-outline,.work-app .button-outline { background:var(--purple); border-color:var(--ink); }
+.work-login .button:disabled { box-shadow:none; }
+.work-login-card .form-stack { margin-top:28px; }
+.work-login-card .form-stack .quiet { font-size:11px; line-height:1.8; color:#4e5146; }
+.work-app { min-height:100svh; }
+.work-header { background:var(--purple); border-bottom:2px solid var(--ink); }
+.work-header-inner { min-height:84px; height:auto; padding-block:16px; }
+.work-brand { font-size:42px; letter-spacing:-3px; }.work-brand span { color:#624084; }
+.work-header nav { gap:10px; align-self:center; }
+.work-header nav button { min-height:42px; padding:10px 16px; border:2px solid transparent; color:var(--ink); font-weight:800; }
+.work-header nav button.active { border:2px solid var(--ink); background:var(--lime); box-shadow:3px 3px 0 var(--ink); color:var(--ink); }
+.work-account { border:2px solid var(--ink); border-radius:0; background:var(--orange); box-shadow:3px 3px 0 var(--ink); color:var(--ink); }
+.work-role-switch { display:flex; align-items:center; gap:6px; }.work-role-switch button { font-size:10px; padding:7px 10px; min-height:36px; background:var(--paper); border:1.5px solid var(--ink); font-weight:800; }.work-role-switch button[aria-pressed=true] { background:var(--ink); color:var(--paper); }
+.work-heading { background:var(--lime); border:2px solid var(--ink); box-shadow:6px 6px 0 var(--ink); padding:32px; margin-bottom:32px; }
+.work-app[data-role=editor] .work-heading { background:var(--purple); }
+.work-heading h1 { font-size:clamp(35px,4.8vw,65px); font-weight:700; letter-spacing:-.065em; }
+.work-heading p { color:#414539; }.work-heading .eyebrow { color:var(--ink); background:var(--paper); border:1.5px solid var(--ink); letter-spacing:.07em; }
+.work-search,.work-toolbar > select,.work-player-heading select { border:2px solid var(--ink); border-radius:0; background:var(--paper); color:var(--ink); }
+.work-projects { border:2px solid var(--ink); border-radius:0; box-shadow:5px 5px 0 var(--ink); background:var(--paper); }
+.work-project-row { border-bottom:1.5px solid var(--ink); }.work-project-row:nth-child(even) { background:#c7aff024; }.work-project-row:hover { background:#d6f55a60; }
+.work-file-icon,.work-avatar { background:var(--orange); color:var(--ink); border:1.5px solid var(--ink); border-radius:0; transform:rotate(-4deg); }
+.work-status { border:1px solid var(--ink); border-radius:0; color:var(--ink); background:var(--purple); }.work-status-review { background:var(--lime); }.work-status-revision { background:var(--orange); }
+.work-empty { color:#4e5146; }.work-empty h2 { font-size:32px; letter-spacing:-.04em; }
+.work-editor { border:2px solid var(--ink); border-radius:0; box-shadow:5px 5px 0 var(--ink); background:var(--paper); }.work-editor:nth-child(3n+2) { background:#c7aff038; }.work-editor:nth-child(3n+3) { background:#ff885724; }
+.work-specialty { background:var(--lime); border:1px solid var(--ink); border-radius:0; color:var(--ink); }
+.work-escrow { background:var(--purple); border:2px solid var(--ink); border-radius:0; box-shadow:4px 4px 0 var(--ink); }.work-test-label,.work-escrow li small { color:#414539; }.work-escrow li.done > span { color:var(--ink); background:var(--lime); border-color:var(--ink); }
+.work-tabs { gap:10px; border-bottom:2px solid var(--ink); padding-bottom:12px; }.work-tabs button { padding:10px 15px; border:1.5px solid var(--ink); color:var(--ink); font-weight:800; }.work-tabs button.active { border-color:var(--ink); background:var(--orange); box-shadow:3px 3px 0 var(--ink); color:var(--ink); }
+.work-player,.work-card,.work-feedback,.work-no-cut { border:2px solid var(--ink); border-radius:0; box-shadow:4px 4px 0 var(--ink); }.work-feedback-heading { background:var(--purple); padding:12px; margin:-20px -20px 20px; border-bottom:2px solid var(--ink); }
+.work-timestamp { background:var(--lime); color:var(--ink); border:1px solid var(--ink); border-radius:0; }.work-app .form-field input,.work-app .form-field select,.work-app .form-field textarea { border:1.5px solid var(--ink); border-radius:0; }
+.work-modal { border:2px solid var(--ink); border-radius:0; box-shadow:8px 8px 0 var(--ink); background:var(--paper); }.work-modal .modal-heading { background:var(--purple); padding:15px; border:1.5px solid var(--ink); }.work-callout { background:var(--lime); border:1px solid var(--ink); border-radius:0; }
+.work-app .quiet,.work-sync,.work-editor p,.work-project-title small,.work-activity p,.work-activity time,.work-notes small { color:#53584a; }
+.work-error { border:2px solid var(--ink); border-radius:0; background:#ffd5bf; color:#65321e; }
+@media(hover:hover) { .work-app .button:hover,.work-login .button:not(:disabled):hover { transform:translate(-2px,-2px); box-shadow:5px 5px 0 var(--ink); filter:none; } }
+@media(max-width:900px) { .work-role-switch { margin-left:auto; }.work-header-inner { flex-wrap:wrap; gap:16px; }.work-account { margin-left:0; }.login-composition { margin-top:35px; }.login-poster,.work-login-card { padding:30px; }.role-choice h2 { font-size:76px; } }
+@media(max-width:600px) { .role-masthead { padding-block:20px; }.role-masthead > span { display:none; }.role-logo { font-size:38px; }.role-intro { padding-block:35px 28px; }.role-intro h1 { font-size:47px; line-height:1.1; }.role-intro > p { font-size:8px; }.role-choices { grid-template-columns:1fr; gap:24px; }.role-choice { padding:25px; }.role-choice h2 { font-size:85px; margin-top:28px; }.role-orbit { font-size:210px; }.role-choice-foot { margin-top:25px; }.role-footer { flex-wrap:wrap; font-size:9px; }.role-footer > p { width:100%; order:3; }.login-composition { grid-template-columns:1fr; }.login-poster { border-right:0; border-bottom:2px solid var(--ink); padding:28px; }.login-poster h1 { font-size:65px; margin-block:30px 20px; }.login-poster > p { font-size:12px; }.login-poster-symbol { width:140px; height:140px; }.work-login-card { padding:28px; }.work-heading { padding:22px; flex-wrap:wrap; }.work-header nav { order:3; width:100%; }.work-header nav button { flex:1; }.work-role-switch { gap:3px; }.work-role-switch button { padding:7px; font-size:9px; }.work-account { margin-left:auto; }.work-tabs { gap:6px; overflow-x:auto; }.work-tabs button { padding:10px; white-space:nowrap; }.work-empty { padding:50px 16px; }.work-heading h1 { font-size:38px; } }
+@media(prefers-reduced-motion:reduce) { .role-choice,.role-orbit { transition:none; } }

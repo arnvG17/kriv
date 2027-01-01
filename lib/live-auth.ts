@@ -6,6 +6,10 @@ import { applicationOrigin, RequestError, required } from './http';
 
 export type LiveUser = { id: string; name: string; email: string };
 
+export class AuthFailure extends Error {
+  constructor(readonly reason: string, message: string) { super(message); }
+}
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const randomToken = () => randomBytes(32).toString('base64url');
 export function signInDestination(value: string | null) {
@@ -44,12 +48,19 @@ export async function requireLiveUser(request: NextRequest) {
   return user;
 }
 
-function google() {
-  return new OAuth2Client(required('GOOGLE_OAUTH_CLIENT_ID'), required('GOOGLE_OAUTH_CLIENT_SECRET'), `${applicationOrigin()}/api/auth/callback`);
+export function googleOAuthClient() {
+  return new OAuth2Client({
+    clientId: required('GOOGLE_OAUTH_CLIENT_ID'),
+    clientSecret: required('GOOGLE_OAUTH_CLIENT_SECRET'),
+    redirectUri: `${applicationOrigin()}/api/auth/callback`,
+    // The Node HTTP transport leaves Google's gzip token response encoded in
+    // workerd. Native fetch handles response decoding in both supported runtimes.
+    transporterOptions: { fetchImplementation: (...args) => globalThis.fetch(...args) },
+  });
 }
 
 export async function authorization() {
-  const client = google();
+  const client = googleOAuthClient();
   const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
   const state = randomToken();
   const nonce = randomToken();
@@ -60,16 +71,28 @@ export async function authorization() {
   return { url, state, codeVerifier, nonce };
 }
 
+async function authStep<T>(step: string, work: () => Promise<T>): Promise<T> {
+  try { return await work(); }
+  catch (error) {
+    const failure = error as { response?: { data?: { error?: unknown } } };
+    const provider = failure?.response?.data?.error;
+    // Never log the SDK error object: it includes authorization codes and secrets.
+    console.error(JSON.stringify({ event: 'google_auth_failed', step,
+      provider: typeof provider === 'string' && /^[a-z_]{1,60}$/.test(provider) ? provider : undefined }));
+    throw new AuthFailure(step === 'token_exchange' ? 'google_exchange' : step === 'identity_verification' ? 'google_identity' : 'account_session', 'Sign-in could not complete.');
+  }
+}
+
 export async function signIn(code: string, verifier: string, nonce: string, previousToken?: string) {
-  const client = google();
-  const { tokens } = await client.getToken({ code, codeVerifier: verifier });
-  if (!tokens.id_token) throw new RequestError('Google did not return an identity token.');
-  const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: required('GOOGLE_OAUTH_CLIENT_ID') });
+  const client = googleOAuthClient();
+  const { tokens } = await authStep('token_exchange', () => client.getToken({ code, codeVerifier: verifier }));
+  if (!tokens.id_token) throw new AuthFailure('missing_identity', 'Google did not return an identity token.');
+  const ticket = await authStep('identity_verification', () => client.verifyIdToken({ idToken: tokens.id_token!, audience: required('GOOGLE_OAUTH_CLIENT_ID') }));
   const identity = ticket.getPayload();
-  if (!identity?.sub || !identity.email || !identity.email_verified) throw new RequestError('A verified Google email is required.');
-  if (!identity.nonce || !safeEqual(identity.nonce, nonce)) throw new RequestError('The sign-in response has expired. Please try again.');
+  if (!identity?.sub || !identity.email || !identity.email_verified) throw new AuthFailure('unverified_email', 'A verified Google email is required.');
+  if (!identity.nonce || !safeEqual(identity.nonce, nonce)) throw new AuthFailure('nonce_mismatch', 'The sign-in response has expired. Please try again.');
   const token = randomToken();
-  await transaction(async client => {
+  await authStep('account_session', () => transaction(async client => {
     const result = await query<{ id: string }>(`INSERT INTO kriv_users(google_sub, name, email) VALUES ($1,$2,$3)
       ON CONFLICT (google_sub) DO UPDATE SET name=excluded.name,email=excluded.email RETURNING id`,
     [identity.sub, (identity.name || identity.email!.split('@')[0]).slice(0, 100), identity.email], client);
@@ -77,6 +100,6 @@ export async function signIn(code: string, verifier: string, nonce: string, prev
     await query('DELETE FROM kriv_sessions WHERE user_id=$1 AND expires_at <= now()', [result.rows[0].id], client);
     await query(`INSERT INTO kriv_sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+ interval '14 days')`,
       [hash(token), result.rows[0].id], client);
-  });
+  }));
   return token;
 }

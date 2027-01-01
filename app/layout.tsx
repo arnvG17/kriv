@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/space-grotesk';
 import './globals.css';
+import './work-brutal.css';
 
 export const metadata: Metadata = {
   title: 'Kriv — Find your next video editor',

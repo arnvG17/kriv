@@ -46,3 +46,21 @@ test('missing CORS ETag fails visibly and never finalizes an unverified transfer
     assert.equal(transfer.parts.length, 0);
   } finally { fetch.mock.restore(); }
 });
+
+test('a temporary completion failure retries the same upload without sending any file bytes', async () => {
+  const fetch = mock.method(globalThis, 'fetch', async () => { throw new Error('A completed part was sent again'); });
+  const transfer: MediaTransfer = { slot: { id: 'reservation', partSize: 5 * 1024 * 1024 },
+    parts: [{ PartNumber: 1, ETag: `"${'a'.repeat(32)}"` }] };
+  const requests: object[] = [];
+  const post = async <T>(_path: string, body: object): Promise<T> => {
+    requests.push(body);
+    if (requests.length === 1) throw Object.assign(new Error('Media provider unavailable.'), { status: 503 });
+    return { id: 'reservation' } as T;
+  };
+  try {
+    assert.equal(await transferMedia('project', transfer, new File(['video'], 'test.mp4'), post, () => {}), 'reservation');
+    const completion = { action: 'complete', projectId: 'project', uploadId: 'reservation', parts: transfer.parts };
+    assert.deepEqual(requests, [completion, completion]);
+    assert.equal(fetch.mock.callCount(), 0);
+  } finally { fetch.mock.restore(); }
+});

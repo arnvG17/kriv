@@ -92,6 +92,29 @@ test('CORS setup preserves other rules and app origins, and never overwrites con
   } finally { send.mock.restore(); restore(); }
 });
 
+test('CORS setup initializes buckets with either B2 or S3 missing-policy error names', async () => {
+  const restore = environment();
+  const written: PutBucketCorsCommand[] = [];
+  let errorName = 'NoSuchCorsConfiguration';
+  const send = mock.method(S3Client.prototype, 'send', async (command: unknown) => {
+    if (command instanceof GetBucketCorsCommand) throw Object.assign(new Error('No CORS policy'), { name: errorName });
+    assert.ok(command instanceof PutBucketCorsCommand);
+    written.push(command);
+    return {};
+  });
+  try {
+    for (const name of ['NoSuchCorsConfiguration', 'NoSuchCORSConfiguration']) {
+      errorName = name;
+      await applyMediaCors(storageLocation()!, 'https://kriv.kriv.workers.dev');
+    }
+    assert.equal(written.length, 2);
+    for (const command of written) {
+      assert.equal(command.input.Bucket, settings.B2_BUCKET);
+      assert.deepEqual(command.input.CORSConfiguration?.CORSRules, [mediaCorsRule('https://kriv.kriv.workers.dev')]);
+    }
+  } finally { send.mock.restore(); restore(); }
+});
+
 test('B2 lost-completion recovery records the storage version; approval and downloads stay pinned to it', async () => {
   const restore = environment();
   const user = { id: 'buyer', name: 'Client', email: 'client@example.com' };

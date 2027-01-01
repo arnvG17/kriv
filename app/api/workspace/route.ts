@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   if (!isLive()) return NextResponse.json({ error: 'Connected workspace is not configured.' }, { status: 503, headers: privateHeaders });
   try {
     const user = await requireLiveUser(request);
-    const [editors, profile] = await Promise.all([directory(), editorProfile(user.id)]);
+    const [editors, profile] = await Promise.all([directory(user), editorProfile(user.id)]);
     return NextResponse.json({ mode: 'live', user, editors, profile }, { headers: privateHeaders });
   } catch (error) {
     return NextResponse.json({ error: error instanceof RequestError ? error.message : 'The workspace could not load.' }, { status: error instanceof RequestError ? error.status : 503, headers: privateHeaders });

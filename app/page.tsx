@@ -1,6 +1,5 @@
-import { ArtHouse } from '../components/landing/art-house';
-import './landing.css';
+import { RoleEntry } from '../components/role-entry';
 
 export default function Home() {
-  return <ArtHouse />;
+  return <RoleEntry />;
 }

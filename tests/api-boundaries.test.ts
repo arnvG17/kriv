@@ -64,7 +64,7 @@ test('OAuth starts with PKCE and rejects callbacks without matching state', asyn
     assert.match(response.headers.get('set-cookie')!, /__Host-kriv_oauth/);
     assert.match(response.headers.get('set-cookie')!, /__Host-kriv_workspace=editor/);
     const rejected = await authGet(new NextRequest('https://kriv.example/api/auth/callback?code=bad&state=bad'), { params: Promise.resolve({ action: 'callback' }) });
-    assert.equal(rejected.headers.get('location'), 'https://kriv.example/login?sign_in=failed&role=client');
+    assert.equal(rejected.headers.get('location'), 'https://kriv.example/login?sign_in=failed&role=client&reason=missing_cookie');
     assert.ok(!rejected.headers.get('set-cookie')?.includes('kriv_session'));
   } finally { restore(); }
 });

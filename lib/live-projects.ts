@@ -1,5 +1,6 @@
 import type { DatabaseClient as PoolClient } from './database';
 import { query, transaction } from './database';
+import { dummyLoginEnabled } from './dummy-auth';
 import { categories, type Editor } from './editors';
 import { RequestError } from './http';
 import type { LiveUser } from './live-auth';
@@ -26,8 +27,10 @@ function editorFrom(row: EditorRow): Editor {
     portfolio: row.portfolio_title, portfolioUrl: row.portfolio_url, about: row.about, cover, color: ['sand', 'lilac', 'peach'][cover % 3] };
 }
 
-export async function directory() {
-  const result = await query<EditorRow>(`${editorQuery} WHERE e.enabled ORDER BY e.updated_at DESC LIMIT 150`);
+export async function directory(user: LiveUser) {
+  const { rows: [identity] } = await query<{ google_sub: string }>('SELECT google_sub FROM kriv_users WHERE id=$1', [user.id]);
+  const prefix = identity?.google_sub.startsWith('dummy:') ? `dummy:${identity.google_sub.split(':')[1]}:%` : null;
+  const result = await query<EditorRow>(`${editorQuery} WHERE e.enabled AND ${prefix ? 'u.google_sub LIKE $1' : "u.google_sub NOT LIKE 'dummy:%'"} ORDER BY e.updated_at DESC LIMIT 150`, prefix ? [prefix] : []);
   return result.rows.map(editorFrom);
 }
 
@@ -88,11 +91,19 @@ export async function appendEvent(id: string, action: ProjectEvent['action'], no
   await query('INSERT INTO kriv_events(project_id,action,note) VALUES ($1,$2,$3)', [id, action, note], client);
 }
 
+export function isDummyPair(buyer: string, editor: string) {
+  const [prefix, group, role] = buyer.split(':');
+  return prefix === 'dummy' && uuid.test(group) && role === 'client' &&
+    buyer === `dummy:${group}:client` && editor === `dummy:${group}:editor`;
+}
+
 export async function liveProjects(user: LiveUser): Promise<Project[]> {
   const { rows } = await query<LiveProject & { editor_name: string; buyer_name: string; events: ProjectEvent[];
+    buyer_subject: string; editor_subject: string;
     source_files: NonNullable<Project['sourceFiles']>; submissions: NonNullable<Project['submissions']>; notes: NonNullable<Project['notes']> }>(`SELECT p.*,u.name as editor_name,b.name as buyer_name,
+    b.google_sub AS buyer_subject,u.google_sub AS editor_subject,
     COALESCE((SELECT json_agg(json_build_object('action',e.action,'note',e.note,'at',e.at) ORDER BY e.id) FROM kriv_events e WHERE e.project_id=p.id),'[]') AS events,
-    COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',COALESCE(a.original_name,'Source file'),'size',a.expected_size,'type',a.content_type) ORDER BY a.created_at)
+    COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',COALESCE(a.original_name,'Source file'),'size',a.expected_size,'type',a.content_type,'mock',a.storage_provider='mock') ORDER BY a.created_at)
       FROM kriv_uploads a WHERE a.project_id=p.id AND a.kind='source' AND a.generation IS NOT NULL),'[]') AS source_files,
     COALESCE((SELECT json_agg(json_build_object('version',s.version,'previewName',COALESCE(v.original_name,'Review copy'),'finalName',COALESCE(f.original_name,'Final export'),'finalSize',f.expected_size) ORDER BY s.version)
       FROM kriv_submissions s JOIN kriv_uploads v ON v.id=s.preview_id JOIN kriv_uploads f ON f.id=s.final_id WHERE s.project_id=p.id),'[]') AS submissions,
@@ -108,6 +119,8 @@ export async function liveProjects(user: LiveUser): Promise<Project[]> {
       settlement: row.settlement ?? undefined, holdUntil: row.hold_until?.toISOString(), sourceUrl: canSeeSource ? row.source_url ?? undefined : undefined,
       hasSource: !!row.source_upload_id, buyerName: row.buyer_name, paymentMode: row.payment_mode,
       fundedAt: row.simulated_funded_at?.toISOString(), releasedAt: row.simulated_released_at?.toISOString(), approvedVersion: row.approved_version ?? undefined,
+      canUseMockSource: relationship === 'buyer' && row.payment_mode === 'simulated' && !row.source_upload_id &&
+        dummyLoginEnabled() && isDummyPair(row.buyer_subject, row.editor_subject),
       sourceFiles: canSeeSource ? row.source_files : [], submissions: row.submissions, notes: row.notes };
   });
 }
@@ -122,6 +135,15 @@ export function editorCanAccessSource(project: LiveProject) {
 export async function createLiveProject(user: LiveUser, body: Record<string, unknown>) {
   const editor = body.editorId;
   if (typeof editor !== 'string' || !uuid.test(editor) || editor === user.id) throw new RequestError('Choose an available editor.');
+  const identities = await query<{ buyer_sub: string; editor_sub: string }>(
+    'SELECT b.google_sub AS buyer_sub,e.google_sub AS editor_sub FROM kriv_users b JOIN kriv_users e ON e.id=$2 WHERE b.id=$1', [user.id, editor]);
+  const buyerSubject = identities.rows[0]?.buyer_sub;
+  const editorSubject = identities.rows[0]?.editor_sub;
+  if (!buyerSubject || !editorSubject) throw new RequestError('Choose an available editor.', 404);
+  if ((buyerSubject.startsWith('dummy:') || editorSubject.startsWith('dummy:')) &&
+    (!buyerSubject.startsWith('dummy:') || !editorSubject.startsWith('dummy:') || buyerSubject.split(':')[1] !== editorSubject.split(':')[1])) {
+    throw new RequestError('Choose an editor in your dummy workspace.', 403);
+  }
   const title = shortText(body.title, 80, 'a project title');
   const brief = shortText(body.brief, 1000, 'a project brief');
   const source = safeUrl(body.sourceUrl, true);

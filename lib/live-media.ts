@@ -2,16 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { query, transaction, type DatabaseClient } from './database';
 import { RequestError } from './http';
 import { configuration } from './config/environment';
+import { dummyLoginEnabled } from './dummy-auth';
 import { parseStorageLocation, storageLocation, type StorageLocation } from './config/storage';
 import { objectStorage, MEDIA_PART_SIZE, multipartEtag, partsFingerprint, validateParts } from './server/storage';
 import type { LiveUser } from './live-auth';
-import { appendEvent, editorCanAccessSource, liveProject, participant, uuid, type LiveProject } from './live-projects';
+import { appendEvent, editorCanAccessSource, isDummyPair, liveProject, participant, uuid, type LiveProject } from './live-projects';
 
 type Kind = 'source' | 'preview' | 'final';
 type Upload = { id: string; project_id: string; version: number; kind: Kind; object_name: string; content_type: string;
   expected_size: string; generation: string | null; checksum: string | null; storage_provider: string;
   provider_upload_id: string | null; created_at: Date; original_name?: string; storage_bucket?: string | null;
   storage_endpoint?: string | null; storage_version_id?: string | null; completion_fingerprint?: string | null };
+
+const mockSource = { path: '/kriv-mock-source.mp4', name: 'kriv-mock-source.mp4', size: 4125, generation: 'mock-source-v1' };
 
 function requireStorage() {
   const config = configuration();
@@ -40,6 +43,32 @@ function canUpload(project: LiveProject, user: LiveUser, kind: Kind) {
   const held = project.payment_mode === 'simulated' ? !!project.simulated_funded_at && project.settlement === 'held'
     : project.settlement === 'held' && !!project.hold_until && project.hold_until > new Date();
   if (kind !== 'source' && !held) throw new RequestError('The payment hold needs review.', 409);
+}
+
+export async function attachMockSource(projectId: string, user: LiveUser) {
+  if (!dummyLoginEnabled()) throw new RequestError('Mock footage is available in dummy workspaces.', 403);
+  return transaction(async client => {
+    const project = await liveProject(projectId, client, true);
+    canUpload(project, user, 'source');
+    const { rows: [pair] } = await query<{ buyer: string; editor: string }>(
+      'SELECT b.google_sub AS buyer,e.google_sub AS editor FROM kriv_users b CROSS JOIN kriv_users e WHERE b.id=$1 AND e.id=$2',
+      [project.buyer_id, project.editor_id], client);
+    if (project.payment_mode !== 'simulated' || !pair || !isDummyPair(pair.buyer, pair.editor)) {
+      throw new RequestError('Mock footage is available in dummy workspaces.', 403);
+    }
+    if (project.source_upload_id) {
+      const source = await deliveryUpload(project, 'source', client);
+      if (source.storage_provider === 'mock') return source.id;
+      throw new RequestError('This project already has source footage.', 409);
+    }
+    const id = randomUUID();
+    await query(`INSERT INTO kriv_uploads(id,project_id,version,kind,object_name,content_type,expected_size,generation,storage_provider,original_name)
+      VALUES($1,$2,0,'source',$3,'video/mp4',$4,$5,'mock',$6)`,
+    [id, project.id, `mock/${id}`, mockSource.size, mockSource.generation, mockSource.name], client);
+    await query('UPDATE kriv_projects SET source_upload_id=$2 WHERE id=$1', [project.id, id], client);
+    await appendEvent(project.id, 'source_upload', 'Mock source footage added for testing', client);
+    return id;
+  });
 }
 
 export async function startUpload(projectId: string, user: LiveUser, kind: unknown, size: unknown, fileName: unknown) {
@@ -107,19 +136,23 @@ export async function completeUpload(projectId: string, user: LiveUser, id: unkn
   if (upload.generation) return upload.id;
   const location = uploadLocation(upload);
   const store = objectStorage(location);
-  let metadata = await store.headObject(upload.object_name);
+  const tagStep = (step: string, error: unknown) => {
+    if (!(error instanceof RequestError) && error && typeof error === 'object') (error as { krivStep?: string }).krivStep = step;
+    return error;
+  };
+  let metadata = await store.headObject(upload.object_name).catch(error => { throw tagStep('head_before', error); });
   let completed: { ETag?: string; VersionId?: string } | undefined;
   if (!metadata) {
     if (!upload.provider_upload_id) throw new RequestError('Upload session is unavailable.', 409);
     try {
-      if (location.provider === 'b2') await store.verifyParts(upload.object_name, upload.provider_upload_id, validated, Number(upload.expected_size));
-      completed = await store.finishMultipart(upload.object_name, upload.provider_upload_id, validated);
+      if (location.provider === 'b2') await store.verifyParts(upload.object_name, upload.provider_upload_id, validated, Number(upload.expected_size)).catch(error => { throw tagStep('verify_parts', error); });
+      completed = await store.finishMultipart(upload.object_name, upload.provider_upload_id, validated).catch(error => { throw tagStep('finish_multipart', error); });
     } catch (error) {
       // Only the server can complete this unique reservation. Recover a lost completion response.
-      metadata = await store.headObject(upload.object_name);
+      metadata = await store.headObject(upload.object_name).catch(headError => { throw tagStep('head_recover', headError); });
       if (!metadata) throw error;
     }
-    metadata ??= await store.headObject(upload.object_name, completed?.VersionId);
+    metadata ??= await store.headObject(upload.object_name, completed?.VersionId).catch(error => { throw tagStep('head_after', error); });
   }
   if (!metadata?.ETag || String(metadata.ContentLength) !== String(upload.expected_size) || metadata.ContentType !== upload.content_type ||
       (location.provider === 'r2' && metadata.ETag !== multipartEtag(validated)) ||
@@ -129,7 +162,7 @@ export async function completeUpload(projectId: string, user: LiveUser, id: unkn
   }
   const etag = metadata.ETag;
   const storageVersion = metadata.VersionId ?? null;
-  await store.verifyMediaHeader(upload.object_name, etag, upload.content_type, storageVersion ?? undefined);
+  await store.verifyMediaHeader(upload.object_name, etag, upload.content_type, storageVersion ?? undefined).catch(error => { throw tagStep('verify_header', error); });
   return transaction(async client => {
     const locked = await liveProject(projectId, client, true);
     canUpload(locked, user, upload.kind);
@@ -190,6 +223,7 @@ async function verifyObject(upload: Upload) {
 }
 
 async function downloadUrl(upload: Upload) {
+  if (isMockSource(upload)) return mockSource.path;
   const store = await verifyObject(upload);
   const inline = upload.kind === 'preview';
   const name = (upload.original_name ?? (upload.kind === 'source' ? `kriv-source.${upload.content_type === 'application/zip' ? 'zip' : 'mp4'}` : 'kriv-final.mp4')).replace(/[^a-zA-Z0-9._ -]/g, '_');
@@ -202,7 +236,14 @@ export async function preflightFinal(project: LiveProject, client?: DatabaseClie
   return upload.id;
 }
 
-export async function preflightSource(project: LiveProject, client?: DatabaseClient) { await verifyObject(await deliveryUpload(project, 'source', client)); }
+function isMockSource(upload: Upload) {
+  return upload.kind === 'source' && upload.storage_provider === 'mock' && upload.generation === mockSource.generation;
+}
+
+export async function preflightSource(project: LiveProject, client?: DatabaseClient) {
+  const upload = await deliveryUpload(project, 'source', client);
+  if (!isMockSource(upload)) await verifyObject(upload);
+}
 
 export async function authorizeDelivery(projectId: string, user: LiveUser, kind: Kind, version?: number, sourceId?: string) {
   const project = await liveProject(projectId);

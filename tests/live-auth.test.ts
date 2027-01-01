@@ -66,3 +66,36 @@ test('Google callback creates an account and hashed session, restores the projec
     }
   }
 });
+
+test('callback reports cookie, state, consent and token failures without logging secrets', async () => {
+  const settings = { APP_ORIGIN: 'https://kriv.example', DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv',
+    GOOGLE_OAUTH_CLIENT_ID: 'test-client', GOOGLE_OAUTH_CLIENT_SECRET: 'test-secret' };
+  const saved = { ...process.env };
+  Object.assign(process.env, settings);
+  const logs: string[] = [];
+  const logger = mock.method(console, 'error', (value: string) => { logs.push(value); });
+  const exchange = mock.method(OAuth2Client.prototype, 'getToken', async () => {
+    throw { response: { data: { error: 'invalid_grant', error_description: 'sensitive-provider-detail' } } };
+  });
+  try {
+    const cases = [
+      { query: 'code=private-code&state=expected', cookie: '', reason: 'missing_cookie' },
+      { query: 'code=private-code&state=other', cookie: '__Host-kriv_oauth=expected.private-verifier.private-nonce', reason: 'state_mismatch' },
+      { query: 'error=access_denied', cookie: '', reason: 'google_declined' },
+      { query: 'code=private-code&state=expected', cookie: '__Host-kriv_oauth=expected.private-verifier.private-nonce', reason: 'google_exchange' },
+    ];
+    for (const entry of cases) {
+      const response = await GET(new NextRequest(`https://kriv.example/api/auth/callback?${entry.query}`, { headers: { cookie: entry.cookie } }), { params: Promise.resolve({ action: 'callback' }) });
+      assert.equal(new URL(response.headers.get('location')!).searchParams.get('reason'), entry.reason);
+      assert.match(response.headers.get('set-cookie')!, /__Host-kriv_oauth=;.*Max-Age=0/);
+      assert.ok(logs.some(log => JSON.parse(log).reason === entry.reason));
+    }
+    assert.equal(exchange.mock.callCount(), 1, 'invalid browser state must be rejected before Google is contacted');
+    assert.doesNotMatch(logs.join('\n'), /private-code|private-verifier|private-nonce|test-secret|sensitive-provider-detail/);
+  } finally {
+    logger.mock.restore(); exchange.mock.restore();
+    for (const key of Object.keys(settings)) {
+      if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+    }
+  }
+});

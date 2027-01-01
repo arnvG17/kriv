@@ -36,8 +36,12 @@ export async function transferMedia(projectId: string, transfer: MediaTransfer, 
       }
     }
   }
-  const result = await post<{ id: string }>('/api/media', {
-    action: 'complete', projectId, uploadId: slot.id, parts,
+  const completion = { action: 'complete', projectId, uploadId: slot.id, parts };
+  const result = await post<{ id: string }>('/api/media', completion).catch(async error => {
+    if (!(error instanceof Error) || !('status' in error) || error.status !== 503) throw error;
+    // Storage may already have the object. Retry the idempotent completion with the same parts.
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return post<{ id: string }>('/api/media', completion);
   });
   progress(100);
   return result.id;

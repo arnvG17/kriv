@@ -23,6 +23,7 @@ export type Project = {
   holdUntil?: string;
   sourceUrl?: string;
   hasSource?: boolean;
+  canUseMockSource?: boolean;
   sellerPaise?: number;
   paymentMode?: 'live' | 'simulated';
   fundedAt?: string;
@@ -34,7 +35,7 @@ export type Project = {
   notes?: ReviewNote[];
 };
 
-export type ProjectFile = { id: string; name: string; size: number; type: string };
+export type ProjectFile = { id: string; name: string; size: number; type: string; mock?: boolean };
 export type ReviewNote = { id: string; version: number; seconds: number; text: string; resolved: boolean; author: string; at: string };
 
 export const stageLabels: Record<Stage, string> = {

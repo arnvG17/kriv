@@ -9,18 +9,23 @@ export async function postJson<T>(path: string, body: object): Promise<T> {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await response.json().catch(() => null);
   if (response.status === 401) { window.location.assign('/login'); throw new Error('Sign in again to continue.'); }
-  if (!data || !response.ok) throw new Error(data?.error || 'The server could not save this change. Please try again.');
+  if (!data || !response.ok) {
+    throw Object.assign(new Error(data?.error || 'The server could not save this change. Please try again.'), { status: response.status });
+  }
   return data;
 }
 
 type Kind = 'source' | 'preview' | 'final';
 
-export function UploadPanel({ projectId, source, onDone, onBusyChange }: {
-  projectId: string; source: boolean; onDone: () => Promise<void>; onBusyChange?: (busy: boolean) => void;
+export function UploadPanel({ projectId, source, canUseMockSource, onDone, onBusyChange }: {
+  projectId: string; source: boolean; canUseMockSource?: boolean; onDone: () => Promise<void>; onBusyChange?: (busy: boolean) => void;
 }) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const sourceInput = useRef<HTMLInputElement>(null);
+  const previewInput = useRef<HTMLInputElement>(null);
+  const finalInput = useRef<HTMLInputElement>(null);
   const completed = useRef(new Map<File, string>());
   const transfers = useRef(new Map<File, MediaTransfer>());
 
@@ -37,40 +42,62 @@ export function UploadPanel({ projectId, source, onDone, onBusyChange }: {
     return id;
   }
 
+  async function addMockSource() {
+    if (busy) return;
+    setError(''); setStatus(''); setBusy(true); onBusyChange?.(true);
+    try {
+      await postJson('/api/media', { action: 'mock_source', projectId });
+      setStatus('Mock source footage added.');
+      try { await onDone(); }
+      catch { setError('The clip was added. Use Refresh to see it in the project.'); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not add mock source footage.');
+    } finally { setBusy(false); onBusyChange?.(false); }
+  }
+
   return <form className="form-stack upload-panel" onSubmit={async event => {
     event.preventDefault(); if (busy) return;
     const element = event.currentTarget;
-    const form = new FormData(element);
-    const files = source ? form.getAll('source') : [form.get('preview'), form.get('final')];
-    if (files.some(file => !(file instanceof File) || !file.size)) { setError('Choose non-empty files.'); return; }
+    const sourceFiles = Array.from(sourceInput.current?.files ?? []);
+    const preview = previewInput.current?.files?.[0];
+    const final = finalInput.current?.files?.[0];
+    if (source ? !sourceFiles.length || sourceFiles.some(file => !file.size) : !preview?.size || !final?.size) {
+      setError('Choose non-empty files.');
+      return;
+    }
     setError(''); setBusy(true); onBusyChange?.(true);
     try {
-      if (source) { for (const file of files) await upload(file as File, 'source'); }
-      else {
-        const previewId = await upload(form.get('preview') as File, 'preview');
-        const finalId = await upload(form.get('final') as File, 'final');
+      if (source) { for (const file of sourceFiles) await upload(file, 'source'); }
+      else if (preview && final) {
+        const previewId = await upload(preview, 'preview');
+        const finalId = await upload(final, 'final');
         await postJson('/api/media', { action: 'submit', projectId, previewId, finalId });
       }
       setStatus(source ? 'Files saved in cloud storage.' : 'Version published for client review.');
       element.reset(); completed.current.clear(); transfers.current.clear();
       try { await onDone(); }
       catch { setError('The files were saved, but the project could not refresh. Use Refresh to reload its saved state.'); }
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Upload failed.'); setStatus(''); }
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'Upload failed.';
+      setError(transfers.current.size > 0 ? `${message} Submit again to retry. After refreshing, reselect the files to start again.` : message);
+      setStatus('');
+    }
     finally { setBusy(false); onBusyChange?.(false); }
   }}>
     {source ? <>
-      <label className="form-field">Source files<input type="file" name="source" accept=".mp4,.zip" multiple required disabled={busy}/></label>
+      <label className="form-field">Source files<input ref={sourceInput} type="file" name="source" accept=".mp4,.zip" multiple required disabled={busy}/></label>
       <p className="quiet">MP4 or ZIP · up to 2 GB per file. You can select several files.</p>
     </> : <>
-      <label className="form-field">Review export · MP4<input type="file" name="preview" accept=".mp4" required disabled={busy}/></label>
+      <label className="form-field">Review export · MP4<input ref={previewInput} type="file" name="preview" accept=".mp4" required disabled={busy}/></label>
       <p className="quiet">Use a separate H.264 review export with your watermark burned in. Up to 200 MB.</p>
-      <label className="form-field">Clean final · MP4<input type="file" name="final" accept=".mp4" required disabled={busy}/></label>
+      <label className="form-field">Clean final · MP4<input ref={finalInput} type="file" name="final" accept=".mp4" required disabled={busy}/></label>
       <p className="quiet">Up to 2 GB. Both files are verified in storage before this version is published. The client's final download stays locked until approval.</p>
     </>}
     {status && <p role="status" className="quiet">{status}</p>}
     {busy && <p className="quiet">Keep this page open until the transfer finishes.</p>}
-    {error && <p role="alert" className="error">{error} Your completed parts can be retried here; after refreshing, reselect the files to start again.</p>}
+    {error && <p role="alert" className="error">{error}</p>}
     <button className="button button-dark" disabled={busy} type="submit"><Upload size={17}/>{busy ? 'Transferring…' : source ? 'Upload source files' : 'Publish version for review'}</button>
+    {source && canUseMockSource && <button type="button" className="button button-outline" onClick={addMockSource} disabled={busy}>Use mock source footage</button>}
   </form>;
 }
 

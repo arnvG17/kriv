@@ -3,6 +3,7 @@ import {
   GetBucketAclCommand, GetObjectCommand, HeadObjectCommand, ListPartsCommand, S3Client, UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { FetchHttpHandler } from '@smithy/fetch-http-handler';
 import { createHash } from 'node:crypto';
 import { parseStorageLocation, storageCredentials, type StorageLocation } from '../config/storage';
 import { RequestError } from '../http';
@@ -40,8 +41,12 @@ export function storageClient(location: StorageLocation) {
   if (!validated || validated.region !== location.region) throw new RequestError('The file storage location is invalid.', 503);
   const credentials = storageCredentials(location.provider);
   if (!credentials.accessKeyId || !credentials.secretAccessKey) throw new RequestError('Private media storage needs its access credentials.', 503);
-  return new S3Client({ region: validated.region, endpoint: validated.endpoint, credentials,
-    forcePathStyle: location.provider === 'b2', requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' });
+  return new S3Client({
+    region: validated.region, endpoint: validated.endpoint, credentials,
+    forcePathStyle: location.provider === 'b2', requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED',
+    // Node's HTTP transport misbehaves in workerd and Cloudflare edge caching converts HEAD to GET unless bypassed.
+    requestHandler: new FetchHttpHandler({ cache: 'no-store', customFetch: (...args) => globalThis.fetch(...args) }),
+  });
 }
 
 export function objectStorage(location: StorageLocation) {

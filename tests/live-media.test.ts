@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { mock, test } from 'node:test';
 import { Pool } from '@neondatabase/serverless';
 import { S3Client } from '@aws-sdk/client-s3';
-import { authorizeDelivery, startUpload, uploadPart } from '../lib/live-media';
+import { attachMockSource, authorizeDelivery, startUpload, uploadPart } from '../lib/live-media';
+import { fundSimulatedProject } from '../lib/escrow';
 
 test('real media gates reject outsiders, wrong roles, expired holds and locked finals before touching R2', async () => {
   const settings = { MEDIA_STORAGE_PROVIDER: 'r2', DATABASE_URL: 'postgresql://test:fake@ep-example.neon.tech/kriv', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32),
@@ -42,5 +44,60 @@ test('real media gates reject outsiders, wrong roles, expired holds and locked f
     for (const key of Object.keys(settings)) {
       if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
     }
+  }
+});
+
+test('dummy clients can attach one bundled source and unlock it for their editor through test checkout', async () => {
+  const original = process.env.KRIV_DUMMY_LOGIN_ENABLED;
+  const originalDatabase = process.env.DATABASE_URL;
+  process.env.KRIV_DUMMY_LOGIN_ENABLED = 'true';
+  process.env.DATABASE_URL = 'postgresql://test:fake@ep-example.neon.tech/kriv';
+  const project = { id: '11111111-1111-1111-1111-111111111111', buyer_id: 'buyer', editor_id: 'editor',
+    stage: 'brief', payment_mode: 'simulated', source_upload_id: null as string | null,
+    simulated_funded_at: null as Date | null, settlement: null as string | null };
+  const buyer = { id: 'buyer', name: 'Buyer', email: 'buyer@example.invalid' };
+  const editor = { id: 'editor', name: 'Editor', email: 'editor@example.invalid' };
+  const group = '22222222-2222-2222-2222-222222222222';
+  const pair = { buyer: `dummy:${group}:client`, editor: `dummy:${group}:editor` };
+  let upload: { id: string; kind: string; storage_provider: string; generation: unknown; size: unknown } | undefined;
+  let sourceEvents = 0;
+  const query = async (sql: string, values: unknown[] = []) => {
+    if (sql.startsWith('SELECT * FROM kriv_projects')) return { rows: [{ ...project }] };
+    if (sql.startsWith('SELECT b.google_sub')) return { rows: [pair] };
+    if (sql.startsWith('SELECT * FROM kriv_uploads')) return { rows: upload ? [upload] : [] };
+    if (sql.startsWith('INSERT INTO kriv_uploads')) upload = {
+      id: String(values[0]), kind: 'source', storage_provider: 'mock', generation: values[4], size: values[3],
+    };
+    if (sql.startsWith('UPDATE kriv_projects SET source_upload_id')) project.source_upload_id = String(values[1]);
+    if (sql.includes("stage='funded'")) Object.assign(project, { stage: 'funded', settlement: 'held', simulated_funded_at: new Date() });
+    if (sql.startsWith('INSERT INTO kriv_events') && values[1] === 'source_upload') sourceEvents++;
+    return { rows: [], rowCount: 1 };
+  };
+  const read = mock.method(Pool.prototype, 'query', query);
+  const connection = mock.method(Pool.prototype, 'connect', async () => ({ query, release() {} }));
+  const storage = mock.method(S3Client.prototype, 'send', async () => { throw new Error('Unexpected storage access'); });
+  try {
+    const dummyEditor = pair.editor;
+    pair.editor = 'google-editor';
+    await assert.rejects(attachMockSource(project.id, buyer), /dummy workspaces/);
+    pair.editor = dummyEditor;
+    await assert.rejects(attachMockSource(project.id, editor), /Project not found/);
+    const id = await attachMockSource(project.id, buyer);
+    assert.equal(await attachMockSource(project.id, buyer), id);
+    assert.equal(sourceEvents, 1);
+    await assert.rejects(authorizeDelivery(project.id, editor, 'source'), /Source footage is locked/);
+    await fundSimulatedProject(project.id, buyer);
+    const location = await authorizeDelivery(project.id, editor, 'source', undefined, id);
+    assert.equal(location, '/kriv-mock-source.mp4');
+    const clip = await readFile(new URL(`../public${location}`, import.meta.url));
+    assert.equal(clip.length, upload?.size);
+    assert.equal(clip.toString('ascii', 4, 8), 'ftyp');
+    assert.equal(storage.mock.callCount(), 0);
+  } finally {
+    for (const method of [read, connection, storage]) method.mock.restore();
+    if (original === undefined) delete process.env.KRIV_DUMMY_LOGIN_ENABLED;
+    else process.env.KRIV_DUMMY_LOGIN_ENABLED = original;
+    if (originalDatabase === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabase;
   }
 });

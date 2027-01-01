@@ -26,7 +26,8 @@ export async function applyMediaCors(location: StorageLocation, origin: string) 
   let rules: CORSRule[] = [];
   try { rules = (await client.send(new GetBucketCorsCommand({ Bucket: location.bucket }))).CORSRules ?? []; }
   catch (error) {
-    if ((error as { name?: string }).name !== 'NoSuchCORSConfiguration') throw error;
+    const name = (error as { name?: string }).name;
+    if (name !== 'NoSuchCORSConfiguration' && name !== 'NoSuchCorsConfiguration') throw error;
   }
   await client.send(new PutBucketCorsCommand({ Bucket: location.bucket, CORSConfiguration: { CORSRules: mergeMediaCors(rules, mediaCorsRule(origin)) } }));
 }
