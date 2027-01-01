@@ -52,6 +52,33 @@ export function storageClient(location: StorageLocation) {
 export function objectStorage(location: StorageLocation) {
   const client = storageClient(location);
   const object = (key: string, version?: string) => ({ Bucket: location.bucket, Key: key, ...(version ? { VersionId: version } : {}) });
+  async function readB2Range(key: string, end: number, version?: string) {
+    // The edge can reissue a cached object request without its original Range header.
+    // Sign only the object/version, then verify the byte range before using the response.
+    const url = await getSignedUrl(client, new GetObjectCommand(object(key, version)), { expiresIn: 60 });
+    const response = await fetch(url, {
+      headers: { Range: `bytes=0-${end}` }, cache: 'no-store', redirect: 'manual',
+    });
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (response.status !== 206) {
+      await response.body?.cancel();
+      throw Object.assign(new Error('Storage could not read the requested file range.'), {
+        name: 'StorageRangeError', $metadata: { httpStatusCode: response.status },
+      });
+    }
+    const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+    const size = Number(range?.[2]);
+    const last = Number(range?.[1]);
+    if (!Number.isSafeInteger(size) || size < 1 || last !== Math.min(end, size - 1)) {
+      await response.body?.cancel();
+      throw new RequestError('Storage could not verify the requested file range.', 503);
+    }
+    return { response, size, length: last + 1 };
+  }
+
   return {
     async assertPrivateBucket() {
       const acl = await client.send(new GetBucketAclCommand({ Bucket: location.bucket }));
@@ -95,16 +122,14 @@ export function objectStorage(location: StorageLocation) {
     async headObject(key: string, version?: string) {
       try {
         if (location.provider === 'r2') return await client.send(new HeadObjectCommand(object(key, version)));
-        // The Cloudflare edge can send a B2 HEAD through its GET cache path, invalidating the signed method.
-        // An authenticated one-byte GET returns the object's metadata and its full size in Content-Range.
-        const result = await client.send(new GetObjectCommand({ ...object(key, version), Range: 'bytes=0-0' }));
-        const size = /^bytes 0-0\/(\d+)$/.exec(result.ContentRange ?? '')?.[1];
-        await result.Body?.transformToWebStream().cancel().catch(() => {});
-        if (!size || !Number.isSafeInteger(Number(size)) || Number(size) < 1) {
-          throw new RequestError('Storage could not verify the file size.', 503);
-        }
-        return { ETag: result.ETag, VersionId: result.VersionId, ContentType: result.ContentType,
-          ContentLength: Number(size), Metadata: result.Metadata };
+        const result = await readB2Range(key, 0, version);
+        if (!result) return null;
+        const { response, size } = result;
+        await response.body?.cancel();
+        const headers = response.headers;
+        return { ETag: headers.get('etag') ?? undefined, VersionId: headers.get('x-amz-version-id') ?? undefined,
+          ContentType: headers.get('content-type') ?? undefined, ContentLength: size,
+          Metadata: { 'kriv-upload-id': headers.get('x-amz-meta-kriv-upload-id') ?? undefined } };
       }
       catch (error) {
         if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null;
@@ -112,6 +137,18 @@ export function objectStorage(location: StorageLocation) {
       }
     },
     async verifyMediaHeader(key: string, etag: string, type: string, version?: string) {
+      if (location.provider === 'b2') {
+        const result = await readB2Range(key, 15, version);
+        if (!result || result.response.headers.get('etag') !== etag || result.response.headers.get('x-amz-version-id') !== version) {
+          await result?.response.body?.cancel();
+          throw new RequestError('The finalized file is unavailable or has changed.', 409);
+        }
+        const header = new Uint8Array(await result.response.arrayBuffer());
+        if (header.length !== result.length || !validMediaHeader(header, type)) {
+          throw new RequestError('The file contents must match its MP4 or ZIP extension.', 409);
+        }
+        return;
+      }
       const result = await client.send(new GetObjectCommand({ ...object(key, version), Range: 'bytes=0-15', IfMatch: etag }));
       const header = await result.Body?.transformToByteArray();
       if (!header || !validMediaHeader(header, type)) throw new RequestError('The file contents must match its MP4 or ZIP extension.', 409);

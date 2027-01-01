@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { Pool } from '@neondatabase/serverless';
-import { CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetBucketAclCommand, GetBucketCorsCommand, GetObjectCommand, ListPartsCommand, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetBucketAclCommand, GetBucketCorsCommand, ListPartsCommand, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
 import { parseStorageLocation, storageLocation } from '../lib/config/storage';
 import { MEDIA_PART_SIZE, objectStorage, partsFingerprint } from '../lib/server/storage';
 import { applyMediaCors, mediaCorsRule, mergeMediaCors } from '../lib/server/storage-cors';
@@ -140,19 +140,26 @@ test('B2 lost-completion recovery records the storage version; approval and down
   };
   const read = mock.method(Pool.prototype, 'query', query);
   const connection = mock.method(Pool.prototype, 'connect', async () => ({ query, release() {} }));
-  const heads: GetObjectCommand[] = [];
+  const heads: URL[] = [];
+  const fetchMock = mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const signed = new URL(url);
+    assert.equal(signed.searchParams.get('X-Amz-SignedHeaders'), 'host');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'manual');
+    const range = new Headers(init.headers).get('Range');
+    if (range === 'bytes=0-0') heads.push(signed);
+    if (!finished) return new Response(null, { status: 404 });
+    const prefix = range === 'bytes=0-0' ? Buffer.alloc(1) : Buffer.concat([Buffer.from([0,0,0,20,...Buffer.from('ftypisom')]), Buffer.alloc(4)]);
+    if (range !== 'bytes=0-0') assert.equal(signed.searchParams.get('versionId'), 'immutable-version');
+    return new Response(new Uint8Array(prefix), { status: 206, headers: {
+      'content-range': `bytes 0-${prefix.length - 1}/100`, etag: '"opaque-b2-etag"', 'x-amz-version-id': 'immutable-version',
+      'content-type': 'video/mp4', 'x-amz-meta-kriv-upload-id': wrongReservation ? 'another-reservation' : upload.id,
+    } });
+  });
   const send = mock.method(S3Client.prototype, 'send', async (command: unknown) => {
-    if (command instanceof GetObjectCommand && command.input.Range === 'bytes=0-0') {
-      heads.push(command);
-      if (!finished) throw Object.assign(new Error('missing'), { $metadata: { httpStatusCode: 404 } });
-      return { ETag: '"opaque-b2-etag"', VersionId: 'immutable-version', ContentLength: 1, ContentRange: 'bytes 0-0/100',
-        ContentType: 'video/mp4', Metadata: { 'kriv-upload-id': wrongReservation ? 'another-reservation' : upload.id } };
-    }
     if (command instanceof ListPartsCommand) return { Parts: [{ ...part, Size: 100 }] };
     if (command instanceof CompleteMultipartUploadCommand) { finished = true; throw new Error('Response lost after provider completion'); }
-    assert.ok(command instanceof GetObjectCommand);
-    assert.equal(command.input.VersionId, 'immutable-version');
-    return { Body: { transformToByteArray: async () => Buffer.from([0,0,0,20,...Buffer.from('ftypisom')]) } };
+    assert.fail('Unexpected storage command');
   });
   try {
     assert.equal(await completeUpload(project.id, user, upload.id, [part]), upload.id);
@@ -162,7 +169,7 @@ test('B2 lost-completion recovery records the storage version; approval and down
     assert.equal(calls.filter(call => call.sql.startsWith('INSERT INTO kriv_events')).length, 1);
     const source = new URL(await authorizeDelivery(project.id, user, 'source'));
     assert.equal(source.searchParams.get('versionId'), 'immutable-version');
-    assert.equal(heads.at(-1)?.input.VersionId, 'immutable-version');
+    assert.equal(heads.at(-1)?.searchParams.get('versionId'), 'immutable-version');
     project.stage = 'review'; project.version = 1; upload.kind = 'final'; upload.version = 1;
     wrongReservation = true;
     await assert.rejects(approveSimulatedProject(project.id, user, 1), /unavailable or has changed/);
@@ -172,5 +179,5 @@ test('B2 lost-completion recovery records the storage version; approval and down
     assert.equal(project.approved_final_id, upload.id);
     const final = new URL(await authorizeDelivery(project.id, user, 'final', 1));
     assert.equal(final.searchParams.get('versionId'), 'immutable-version');
-  } finally { for (const method of [read, connection, send]) method.mock.restore(); restore(); }
+  } finally { for (const method of [read, connection, send, fetchMock]) method.mock.restore(); restore(); }
 });
