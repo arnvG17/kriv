@@ -93,7 +93,19 @@ export function objectStorage(location: StorageLocation) {
       return client.send(new AbortMultipartUploadCommand({ ...object(key), UploadId: uploadId }));
     },
     async headObject(key: string, version?: string) {
-      try { return await client.send(new HeadObjectCommand(object(key, version))); }
+      try {
+        if (location.provider === 'r2') return await client.send(new HeadObjectCommand(object(key, version)));
+        // The Cloudflare edge can send a B2 HEAD through its GET cache path, invalidating the signed method.
+        // An authenticated one-byte GET returns the object's metadata and its full size in Content-Range.
+        const result = await client.send(new GetObjectCommand({ ...object(key, version), Range: 'bytes=0-0' }));
+        const size = /^bytes 0-0\/(\d+)$/.exec(result.ContentRange ?? '')?.[1];
+        await result.Body?.transformToWebStream().cancel().catch(() => {});
+        if (!size || !Number.isSafeInteger(Number(size)) || Number(size) < 1) {
+          throw new RequestError('Storage could not verify the file size.', 503);
+        }
+        return { ETag: result.ETag, VersionId: result.VersionId, ContentType: result.ContentType,
+          ContentLength: Number(size), Metadata: result.Metadata };
+      }
       catch (error) {
         if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404) return null;
         throw error;

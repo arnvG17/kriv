@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { Pool } from '@neondatabase/serverless';
-import { CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetBucketAclCommand, GetBucketCorsCommand, GetObjectCommand, HeadObjectCommand, ListPartsCommand, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetBucketAclCommand, GetBucketCorsCommand, GetObjectCommand, ListPartsCommand, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
 import { parseStorageLocation, storageLocation } from '../lib/config/storage';
 import { MEDIA_PART_SIZE, objectStorage, partsFingerprint } from '../lib/server/storage';
 import { applyMediaCors, mediaCorsRule, mergeMediaCors } from '../lib/server/storage-cors';
@@ -140,12 +140,13 @@ test('B2 lost-completion recovery records the storage version; approval and down
   };
   const read = mock.method(Pool.prototype, 'query', query);
   const connection = mock.method(Pool.prototype, 'connect', async () => ({ query, release() {} }));
-  const heads: HeadObjectCommand[] = [];
+  const heads: GetObjectCommand[] = [];
   const send = mock.method(S3Client.prototype, 'send', async (command: unknown) => {
-    if (command instanceof HeadObjectCommand) {
+    if (command instanceof GetObjectCommand && command.input.Range === 'bytes=0-0') {
       heads.push(command);
       if (!finished) throw Object.assign(new Error('missing'), { $metadata: { httpStatusCode: 404 } });
-      return { ETag: '"opaque-b2-etag"', VersionId: 'immutable-version', ContentLength: 100, ContentType: 'video/mp4', Metadata: { 'kriv-upload-id': wrongReservation ? 'another-reservation' : upload.id } };
+      return { ETag: '"opaque-b2-etag"', VersionId: 'immutable-version', ContentLength: 1, ContentRange: 'bytes 0-0/100',
+        ContentType: 'video/mp4', Metadata: { 'kriv-upload-id': wrongReservation ? 'another-reservation' : upload.id } };
     }
     if (command instanceof ListPartsCommand) return { Parts: [{ ...part, Size: 100 }] };
     if (command instanceof CompleteMultipartUploadCommand) { finished = true; throw new Error('Response lost after provider completion'); }
