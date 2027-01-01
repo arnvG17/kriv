@@ -19,7 +19,8 @@ function setup() {
     source_url: null, source_upload_id: '22222222-2222-2222-2222-222222222222', amount_paise: 100000, seller_paise: 88000,
     linked_account: null, stage: 'brief', version: 0, payment_mode: 'simulated', simulated_funded_at: null,
     simulated_released_at: null, approved_version: null, approved_final_id: null, settlement: null, hold_until: null,
-    order_id: null, payment_id: null, transfer_id: null, refund_id: null, order_attempted_at: null, created_at: new Date() };
+    order_id: null, payment_id: null, transfer_id: null, refund_id: null, order_attempted_at: null,
+    created_at: new Date(), published_at: null };
   const asset = (id: string, kind: string, size: number) => ({ id, project_id: projectId, version: 1, kind, object_name: `files/${kind}.mp4`,
     content_type: 'video/mp4', expected_size: String(size), generation: `"${kind}"`, checksum: kind, storage_provider: 'r2' });
   const source = asset(project.source_upload_id!, 'source', 4096);

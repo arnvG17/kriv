@@ -30,15 +30,15 @@ In a project using simulated checkout with no source footage, the client can cho
 
 - Sign in with Google. The first sign-in creates the account automatically.
 - Editors use the account menu to publish their real profile and portfolio link. No payment onboarding is required for simulated escrow.
-- Clients choose an editor, create a project, and upload MP4/ZIP source files. Multiple source files are supported.
-- The editor accepts the brief; the client completes the explicitly labelled simulated checkout.
-- The editor downloads actual footage, edits in Premiere/DaVinci/etc., then uploads two MP4 exports: a review copy with an editor-prepared burned-in watermark, and a separate clean final.
+- Clients write a brief, set a fixed price, add private MP4/ZIP source files, and publish the opening.
+- Editors apply from Find jobs, or clients invite editors from the directory. Accepting matches one editor and alerts both parties. The client completes simulated checkout to unlock the source files for that editor.
+- The editor edits the footage and uploads the clean MP4. Kriv generates a low-resolution watermarked copy in the browser and makes it available in the project conversation.
 - Review the uploaded cut, add timestamped notes, request a revision, and switch between submitted versions. Notes remain attached to their original version.
 - Approve the latest final to release the test payout and unlock its download. Missing or changed storage objects block approval.
 
-Every project has a stable URL with **Review / Files / Brief / Activity** tabs. The same Google account can hire on some projects and edit others; permissions come from project ownership, not a role toggle. Use two Google accounts to test the full exchange.
+Every project has a stable URL with **Conversation / Files / Brief / Activity** tabs. The same Google account can hire on some projects and edit others; permissions come from project ownership, not a role toggle. See [the project flow](docs/project-flow.md).
 
-Uploads use fixed 16 MiB multipart chunks sent directly to private storage. B2 is the default; older R2 files retain their provider. New uploads record the bucket/endpoint and B2 file version, and approved downloads use that recorded version. Source/final limit: 2 GiB per file. Review copy limit: 200 MiB. MP4 decoding depends on the export; use browser-compatible H.264/AAC. Same-form retries reuse completed parts; refreshing requires reselecting files and a new transfer. Automatic watermark generation is not implemented; the UI requests the editor's actual review export. A watermark does not prevent screen capture.
+Uploads use fixed 16 MiB multipart chunks sent directly to private storage. B2 is the default; older R2 files retain their provider. New uploads record the bucket/endpoint and B2 file version, and approved downloads use that recorded version. Source/final limit: 2 GiB per file. Review copy limit: 200 MiB. Use browser-compatible H.264/AAC and keep the conversion tab visible while the review is prepared. Same-form retries reuse completed parts; refreshing requires reselecting files and a new transfer.
 
 ## Configuration and verification
 

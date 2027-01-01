@@ -37,7 +37,7 @@ function uploadLocation(upload: Upload): StorageLocation {
 
 function canUpload(project: LiveProject, user: LiveUser, kind: Kind) {
   participant(project, user, kind === 'source' ? 'buyer' : 'editor');
-  const allowed = kind === 'source' ? ['offered', 'brief', 'funded', 'revision'] : ['funded', 'revision'];
+  const allowed = kind === 'source' ? ['opening', 'offered', 'brief', 'funded', 'revision'] : ['funded', 'revision'];
   if (!allowed.includes(project.stage)) throw new RequestError('Uploads are closed for this stage.', 409);
   const held = project.payment_mode === 'simulated' ? !!project.simulated_funded_at && project.settlement === 'held'
     : project.settlement === 'held' && !!project.hold_until && project.hold_until > new Date();

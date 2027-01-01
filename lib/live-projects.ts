@@ -7,12 +7,13 @@ import { nextStage, type Project, type ProjectAction, type ProjectEvent, type St
 
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export type LiveProject = {
-  id: string; buyer_id: string; editor_id: string; title: string; brief: string; source_url: string | null; source_upload_id: string | null;
+  id: string; buyer_id: string; editor_id: string | null; title: string; brief: string; source_url: string | null; source_upload_id: string | null;
   amount_paise: number; seller_paise: number; linked_account: string | null; stage: Stage; version: number;
   order_id: string | null; payment_id: string | null; transfer_id: string | null; refund_id: string | null;
   settlement: Project['settlement'] | null; hold_until: Date | null; order_attempted_at: Date | null; created_at: Date;
   payment_mode: 'live' | 'simulated'; simulated_funded_at: Date | null; simulated_released_at: Date | null;
   approved_version: number | null; approved_final_id: string | null;
+  published_at: Date | null;
 };
 
 type EditorRow = { user_id: string; name: string; city: string; category: string; languages: string[]; amount_paise: number;
@@ -92,27 +93,40 @@ export async function appendEvent(id: string, action: ProjectEvent['action'], no
 
 export const allowsMockSource = (project: LiveProject) => project.payment_mode === 'simulated';
 
+export const threadMessagesSql = `COALESCE((SELECT json_agg(message ORDER BY id) FROM (
+    SELECT m.id,json_build_object('id',m.id::text,'author',a.name,'authorId',m.author_id,'body',m.body,'at',m.created_at) AS message
+    FROM kriv_project_messages m JOIN kriv_users a ON a.id=m.author_id
+    WHERE m.project_id=p.id AND m.editor_id=thread.editor_id ORDER BY m.id DESC LIMIT 100
+  ) recent_messages),'[]')`;
+
 export async function liveProjects(user: LiveUser): Promise<Project[]> {
-  const { rows } = await query<LiveProject & { editor_name: string; buyer_name: string; events: ProjectEvent[];
+  const { rows } = await query<LiveProject & { editor_name: string | null; buyer_name: string; events: ProjectEvent[];
+    offers: NonNullable<Project['offers']>; messages: NonNullable<Project['messages']>;
     source_files: NonNullable<Project['sourceFiles']>; submissions: NonNullable<Project['submissions']>; notes: NonNullable<Project['notes']> }>(`SELECT p.*,u.name as editor_name,b.name as buyer_name,
     COALESCE((SELECT json_agg(json_build_object('action',e.action,'note',e.note,'at',e.at) ORDER BY e.id) FROM kriv_events e WHERE e.project_id=p.id),'[]') AS events,
     COALESCE((SELECT json_agg(json_build_object('id',a.id,'name',COALESCE(a.original_name,'Source file'),'size',a.expected_size,'type',a.content_type,'mock',a.storage_provider='mock') ORDER BY a.created_at)
       FROM kriv_uploads a WHERE a.project_id=p.id AND a.kind='source' AND a.generation IS NOT NULL),'[]') AS source_files,
-    COALESCE((SELECT json_agg(json_build_object('version',s.version,'previewName',COALESCE(v.original_name,'Review copy'),'finalName',COALESCE(f.original_name,'Final export'),'finalSize',f.expected_size) ORDER BY s.version)
+    COALESCE((SELECT json_agg(json_build_object('version',s.version,'previewName',COALESCE(v.original_name,'Review copy'),'finalName',COALESCE(f.original_name,'Final export'),'finalSize',f.expected_size,'submittedAt',s.submitted_at) ORDER BY s.version)
       FROM kriv_submissions s JOIN kriv_uploads v ON v.id=s.preview_id JOIN kriv_uploads f ON f.id=s.final_id WHERE s.project_id=p.id),'[]') AS submissions,
     COALESCE((SELECT json_agg(json_build_object('id',n.id,'version',n.version,'seconds',n.seconds,'text',n.body,'resolved',n.resolved,'author',a.name,'at',n.created_at) ORDER BY n.created_at,n.id)
-      FROM kriv_review_notes n JOIN kriv_users a ON a.id=n.author_id WHERE n.project_id=p.id),'[]') AS notes
-    FROM kriv_projects p JOIN kriv_users u ON u.id=p.editor_id JOIN kriv_users b ON b.id=p.buyer_id
+      FROM kriv_review_notes n JOIN kriv_users a ON a.id=n.author_id WHERE n.project_id=p.id),'[]') AS notes,
+    CASE WHEN p.stage='opening' AND p.buyer_id=$1 THEN COALESCE((
+      SELECT json_agg(json_build_object('editorId',thread.editor_id,'editorName',person.name,'direction',thread.direction,'messages',${threadMessagesSql}) ORDER BY thread.created_at DESC)
+      FROM kriv_project_offers thread JOIN kriv_users person ON person.id=thread.editor_id WHERE thread.project_id=p.id
+    ),'[]') ELSE '[]' END AS offers,
+    (SELECT ${threadMessagesSql} FROM (SELECT p.editor_id) thread) AS messages
+    FROM kriv_projects p LEFT JOIN kriv_users u ON u.id=p.editor_id JOIN kriv_users b ON b.id=p.buyer_id
     WHERE p.buyer_id=$1 OR p.editor_id=$1 ORDER BY p.created_at DESC LIMIT 100`, [user.id]);
   return rows.map(row => {
     const relationship = participant(row, user);
     const canSeeSource = relationship === 'buyer' || editorCanAccessSource(row);
-    return { id: row.id, editorId: row.editor_id, editorName: row.editor_name, title: row.title, brief: row.brief, amountPaise: row.amount_paise,
+    return { id: row.id, editorId: row.editor_id, editorName: row.editor_name ?? undefined, title: row.title, brief: row.brief, amountPaise: row.amount_paise,
       stage: row.stage, version: row.version, createdAt: row.created_at.toISOString(), events: row.events, relationship, sellerPaise: row.seller_paise,
       settlement: row.settlement ?? undefined, holdUntil: row.hold_until?.toISOString(), sourceUrl: canSeeSource ? row.source_url ?? undefined : undefined,
       hasSource: !!row.source_upload_id, buyerName: row.buyer_name, paymentMode: row.payment_mode,
       fundedAt: row.simulated_funded_at?.toISOString(), releasedAt: row.simulated_released_at?.toISOString(), approvedVersion: row.approved_version ?? undefined,
       canUseMockSource: relationship === 'buyer' && allowsMockSource(row) && !row.source_upload_id,
+      publishedAt: row.published_at?.toISOString(), offers: row.offers, messages: row.messages,
       sourceFiles: canSeeSource ? row.source_files : [], submissions: row.submissions, notes: row.notes };
   });
 }
@@ -125,6 +139,26 @@ export function editorCanAccessSource(project: LiveProject) {
 }
 
 export async function createLiveProject(user: LiveUser, body: Record<string, unknown>) {
+  const title = shortText(body.title, 80, 'a project title');
+  const brief = shortText(body.brief, 1000, 'a project brief');
+  const source = safeUrl(body.sourceUrl, true);
+  const bps = Number(process.env.KRIV_COMMISSION_BPS ?? '1200');
+  if (!Number.isInteger(bps) || bps < 0 || bps > 3000) throw new Error('Commission must be between 0 and 3000 basis points.');
+  if (body.opening === true) {
+    const rupees = typeof body.price === 'string' && /^\d+$/.test(body.price) ? Number(body.price) : body.price;
+    if (typeof rupees !== 'number' || !Number.isInteger(rupees) || rupees < 500 || rupees > 100000) {
+      throw new RequestError('Set a project price between ₹500 and ₹1,00,000.');
+    }
+    return transaction(async client => {
+      const amount = rupees * 100;
+      const { rows: [project] } = await query<{ id: string }>(`INSERT INTO kriv_projects
+        (buyer_id,title,brief,source_url,amount_paise,seller_paise,stage,payment_mode)
+        VALUES($1,$2,$3,$4,$5,$6,'opening','simulated') RETURNING id`,
+      [user.id, title, brief, source, amount, amount - Math.round(amount * bps / 10000)], client);
+      await appendEvent(project.id, 'create', null, client);
+      return project.id;
+    });
+  }
   const editor = body.editorId;
   if (typeof editor !== 'string' || !uuid.test(editor) || editor === user.id) throw new RequestError('Choose an available editor.');
   const identities = await query<{ buyer_sub: string; editor_sub: string }>(
@@ -136,11 +170,6 @@ export async function createLiveProject(user: LiveUser, body: Record<string, unk
     (!buyerSubject.startsWith('dummy:') || !editorSubject.startsWith('dummy:') || buyerSubject.split(':')[1] !== editorSubject.split(':')[1])) {
     throw new RequestError('Choose an editor in your dummy workspace.', 403);
   }
-  const title = shortText(body.title, 80, 'a project title');
-  const brief = shortText(body.brief, 1000, 'a project brief');
-  const source = safeUrl(body.sourceUrl, true);
-  const bps = Number(process.env.KRIV_COMMISSION_BPS ?? '1200');
-  if (!Number.isInteger(bps) || bps < 0 || bps > 3000) throw new Error('Commission must be between 0 and 3000 basis points.');
   return transaction(async client => {
     const result = await query<{ id: string }>(`INSERT INTO kriv_projects(buyer_id,editor_id,title,brief,source_url,amount_paise,seller_paise,linked_account,stage,payment_mode)
       SELECT $1,user_id,$3,$4,$5,amount_paise,amount_paise-round(amount_paise*$6::numeric/10000)::integer,NULL,'offered','simulated'

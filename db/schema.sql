@@ -126,6 +126,47 @@ ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS storage_endpoint text;
 ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS storage_version_id text;
 ALTER TABLE kriv_uploads ADD COLUMN IF NOT EXISTS completion_fingerprint text;
 
+ALTER TABLE kriv_projects ALTER COLUMN editor_id DROP NOT NULL;
+ALTER TABLE kriv_projects ADD COLUMN IF NOT EXISTS published_at timestamptz;
+ALTER TABLE kriv_projects DROP CONSTRAINT IF EXISTS kriv_projects_stage_check;
+ALTER TABLE kriv_projects ADD CONSTRAINT kriv_projects_stage_check
+  CHECK (stage IN ('opening','offered','declined','brief','funded','review','revision','releasing','released','disputed','refunding','refunded'));
+ALTER TABLE kriv_projects DROP CONSTRAINT IF EXISTS kriv_projects_opening_editor_check;
+ALTER TABLE kriv_projects ADD CONSTRAINT kriv_projects_opening_editor_check
+  CHECK ((stage = 'opening') = (editor_id IS NULL));
+CREATE INDEX IF NOT EXISTS kriv_projects_jobs ON kriv_projects(published_at DESC) WHERE stage='opening' AND published_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS kriv_project_offers (
+  project_id uuid NOT NULL REFERENCES kriv_projects(id),
+  editor_id uuid NOT NULL REFERENCES kriv_editors(user_id),
+  direction text NOT NULL CHECK (direction IN ('invite','apply')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, editor_id)
+);
+
+CREATE TABLE IF NOT EXISTS kriv_project_messages (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  project_id uuid NOT NULL REFERENCES kriv_projects(id),
+  editor_id uuid NOT NULL REFERENCES kriv_editors(user_id),
+  author_id uuid NOT NULL REFERENCES kriv_users(id),
+  body text NOT NULL CHECK (length(body) BETWEEN 1 AND 1000),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS kriv_messages_thread ON kriv_project_messages(project_id,editor_id,id DESC);
+
+CREATE TABLE IF NOT EXISTS kriv_project_alerts (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES kriv_users(id),
+  project_id uuid NOT NULL REFERENCES kriv_projects(id),
+  message text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  read_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS kriv_alerts_inbox ON kriv_project_alerts(user_id, id DESC) WHERE read_at IS NULL;
+
+ALTER TABLE kriv_submissions ADD COLUMN IF NOT EXISTS submitted_at timestamptz;
+ALTER TABLE kriv_submissions ALTER COLUMN submitted_at SET DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS kriv_review_notes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL,

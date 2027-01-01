@@ -1,21 +1,22 @@
-export type Stage = 'offered' | 'declined' | 'brief' | 'funded' | 'review' | 'revision' | 'releasing' | 'released' | 'disputed' | 'refunding' | 'refunded';
+export type Stage = 'opening' | 'offered' | 'declined' | 'brief' | 'funded' | 'review' | 'revision' | 'releasing' | 'released' | 'disputed' | 'refunding' | 'refunded';
 export type ProjectAction = 'accept' | 'decline' | 'fund' | 'submit' | 'revise' | 'approve' | 'dispute' | 'refund';
 
 export type ProjectEvent = {
-  action: ProjectAction | 'create' | 'refund_requested' | 'resolution' | 'source_upload';
+  action: ProjectAction | 'create' | 'publish' | 'refund_requested' | 'resolution' | 'source_upload';
   note?: string;
   at: string;
 };
 
 export type Project = {
   id: string;
-  editorId: string;
+  editorId: string | null;
   title: string;
   brief: string;
   amountPaise: number;
   stage: Stage;
   version: number;
   createdAt: string;
+  publishedAt?: string;
   events: ProjectEvent[];
   relationship?: 'buyer' | 'editor';
   editorName?: string;
@@ -31,20 +32,27 @@ export type Project = {
   approvedVersion?: number;
   buyerName?: string;
   sourceFiles?: ProjectFile[];
-  submissions?: { version: number; previewName: string; finalName: string; finalSize: number }[];
+  submissions?: { version: number; previewName: string; finalName: string; finalSize: number; submittedAt?: string }[];
+  offers?: JobOffer[];
+  messages?: ProjectMessage[];
   notes?: ReviewNote[];
 };
 
 export type ProjectFile = { id: string; name: string; size: number; type: string; mock?: boolean };
 export type ReviewNote = { id: string; version: number; seconds: number; text: string; resolved: boolean; author: string; at: string };
+export type ProjectMessage = { id: string; author: string; authorId: string; body: string; at: string };
+export type JobOffer = { editorId: string; editorName: string; direction: 'invite' | 'apply'; messages: ProjectMessage[] };
+export type Job = { id: string; title: string; brief: string; amountPaise: number; buyerName: string; offer?: JobOffer };
+export type ProjectAlert = { id: string; projectId: string; message: string; title: string; job: boolean };
 
 export const stageLabels: Record<Stage, string> = {
-  offered: 'Awaiting editor', declined: 'Declined', brief: 'Awaiting funding', funded: 'In progress', review: 'Ready for review', revision: 'Revision requested',
+  opening: 'Finding an editor', offered: 'Awaiting editor', declined: 'Declined', brief: 'Awaiting funding', funded: 'In progress', review: 'Ready for review', revision: 'Revision requested',
   releasing: 'Release in progress', released: 'Delivered', disputed: 'In dispute', refunding: 'Refund in progress', refunded: 'Refunded',
 };
 
 export const eventLabels: Record<ProjectEvent['action'], string> = {
   source_upload: 'Client deposited source footage',
+  publish: 'Job opening published',
   create: 'Project brief created', accept: 'Editor accepted the brief', decline: 'Editor declined the brief',
   fund: 'Payment hold verified', submit: 'Cut submitted', revise: 'Revision requested', approve: 'Release approved',
   dispute: 'Dispute opened', refund: 'Refund confirmed', refund_requested: 'Refund requested by support', resolution: 'Support approved the submitted cut',

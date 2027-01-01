@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { categories, type Editor } from '../lib/editors';
 import { transferMedia, type MediaSlot, type MediaTransfer } from '../lib/media-transfer';
+import { createReviewExport } from '../lib/review-export';
 
 export async function postJson<T>(path: string, body: object): Promise<T> {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -24,8 +25,8 @@ export function UploadPanel({ projectId, source, canUseMockSource, onDone, onBus
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const sourceInput = useRef<HTMLInputElement>(null);
-  const previewInput = useRef<HTMLInputElement>(null);
   const finalInput = useRef<HTMLInputElement>(null);
+  const generatedReview = useRef<{ final: File; preview: File } | null>(null);
   const completed = useRef(new Map<File, string>());
   const transfers = useRef(new Map<File, MediaTransfer>());
 
@@ -59,22 +60,31 @@ export function UploadPanel({ projectId, source, canUseMockSource, onDone, onBus
     event.preventDefault(); if (busy) return;
     const element = event.currentTarget;
     const sourceFiles = Array.from(sourceInput.current?.files ?? []);
-    const preview = previewInput.current?.files?.[0];
     const final = finalInput.current?.files?.[0];
-    if (source ? !sourceFiles.length || sourceFiles.some(file => !file.size) : !preview?.size || !final?.size) {
+    if (source ? !sourceFiles.length || sourceFiles.some(file => !file.size) : !final?.size) {
       setError('Choose non-empty files.');
+      return;
+    }
+    if (!source && final && (final.size > 2 * 1024 ** 3 || !/\.mp4$/i.test(final.name))) {
+      setError('Choose an MP4 up to 2 GB.');
       return;
     }
     setError(''); setBusy(true); onBusyChange?.(true);
     try {
       if (source) { for (const file of sourceFiles) await upload(file, 'source'); }
-      else if (preview && final) {
+      else if (final) {
+        if (generatedReview.current?.final !== final) {
+          setStatus('Preparing watermarked review…');
+          const preview = await createReviewExport(final, percent => setStatus(`Preparing watermarked review · ${percent}%`));
+          generatedReview.current = { final, preview };
+        }
+        const { preview } = generatedReview.current;
         const previewId = await upload(preview, 'preview');
         const finalId = await upload(final, 'final');
         await postJson('/api/media', { action: 'submit', projectId, previewId, finalId });
       }
       setStatus(source ? 'Files saved in cloud storage.' : 'Version published for client review.');
-      element.reset(); completed.current.clear(); transfers.current.clear();
+      element.reset(); completed.current.clear(); transfers.current.clear(); generatedReview.current = null;
       try { await onDone(); }
       catch { setError('The files were saved, but the project could not refresh. Use Refresh to reload its saved state.'); }
     } catch (reason) {
@@ -88,10 +98,10 @@ export function UploadPanel({ projectId, source, canUseMockSource, onDone, onBus
       <label className="form-field">Source files<input ref={sourceInput} type="file" name="source" accept=".mp4,.zip" multiple required disabled={busy}/></label>
       <p className="quiet">MP4 or ZIP · up to 2 GB per file. You can select several files.</p>
     </> : <>
-      <label className="form-field">Review export · MP4<input ref={previewInput} type="file" name="preview" accept=".mp4" required disabled={busy}/></label>
-      <p className="quiet">Use a separate H.264 review export with your watermark burned in. Up to 200 MB.</p>
-      <label className="form-field">Clean final · MP4<input ref={finalInput} type="file" name="final" accept=".mp4" required disabled={busy}/></label>
-      <p className="quiet">Up to 2 GB. Both files are verified in storage before this version is published. The client's final download stays locked until approval.</p>
+      <label className="form-field">Clean final · MP4<input ref={finalInput} type="file" name="final" accept=".mp4" required disabled={busy} onChange={() => {
+        generatedReview.current = null; completed.current.clear(); transfers.current.clear();
+      }}/></label>
+      <p className="quiet">Up to 2 GB. Kriv creates a watermarked review at up to 480p. The clean final unlocks for the client after approval.</p>
     </>}
     {status && <p role="status" className="quiet">{status}</p>}
     {busy && <p className="quiet">Keep this page open until the transfer finishes.</p>}
