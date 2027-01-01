@@ -26,7 +26,7 @@ Open `http://127.0.0.1:3100/app`. The app requires a real Google session. Withou
 
 Temporary testing: **Dummy login** on `/login` creates a private client/editor pair for this browser, with real Neon records, real B2 transfers and virtual escrow. The dummy editor is ready to hire. Use Account → Switch to dummy client/editor to test both sides without Google. Test access lasts 24 hours; keep the same browser profile and switch through Account. Dummy editors are hidden from real accounts and other dummy workspaces. Disable this entry by setting `KRIV_DUMMY_LOGIN_ENABLED=false` in the Worker configuration when testing ends.
 
-In a dummy project with no source footage, the client can choose **Use mock source footage** in Files. This attaches a bundled test clip and lets the project proceed through test checkout while the editor's source download follows the normal project access rules.
+In a project using simulated checkout with no source footage, the client can choose **Use mock source footage** in Files. This attaches a bundled test clip and lets the project proceed through test checkout while the editor's source download follows the normal project access rules.
 
 - Sign in with Google. The first sign-in creates the account automatically.
 - Editors use the account menu to publish their real profile and portfolio link. No payment onboarding is required for simulated escrow.

@@ -97,7 +97,10 @@ export function UploadPanel({ projectId, source, canUseMockSource, onDone, onBus
     {busy && <p className="quiet">Keep this page open until the transfer finishes.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     <button className="button button-dark" disabled={busy} type="submit"><Upload size={17}/>{busy ? 'Transferring…' : source ? 'Upload source files' : 'Publish version for review'}</button>
-    {source && canUseMockSource && <button type="button" className="button button-outline" onClick={addMockSource} disabled={busy}>Use mock source footage</button>}
+    {source && canUseMockSource && <>
+      <button type="button" className="button button-outline" onClick={addMockSource} disabled={busy}>Use mock source footage</button>
+      <p className="quiet">Adds a sample clip for test checkout.</p>
+    </>}
   </form>;
 }
 

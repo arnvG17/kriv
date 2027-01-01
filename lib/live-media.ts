@@ -2,11 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { query, transaction, type DatabaseClient } from './database';
 import { RequestError } from './http';
 import { configuration } from './config/environment';
-import { dummyLoginEnabled } from './dummy-auth';
 import { parseStorageLocation, storageLocation, type StorageLocation } from './config/storage';
 import { objectStorage, MEDIA_PART_SIZE, multipartEtag, partsFingerprint, validateParts } from './server/storage';
 import type { LiveUser } from './live-auth';
-import { appendEvent, editorCanAccessSource, isDummyPair, liveProject, participant, uuid, type LiveProject } from './live-projects';
+import { allowsMockSource, appendEvent, editorCanAccessSource, liveProject, participant, uuid, type LiveProject } from './live-projects';
 
 type Kind = 'source' | 'preview' | 'final';
 type Upload = { id: string; project_id: string; version: number; kind: Kind; object_name: string; content_type: string;
@@ -46,15 +45,11 @@ function canUpload(project: LiveProject, user: LiveUser, kind: Kind) {
 }
 
 export async function attachMockSource(projectId: string, user: LiveUser) {
-  if (!dummyLoginEnabled()) throw new RequestError('Mock footage is available in dummy workspaces.', 403);
   return transaction(async client => {
     const project = await liveProject(projectId, client, true);
     canUpload(project, user, 'source');
-    const { rows: [pair] } = await query<{ buyer: string; editor: string }>(
-      'SELECT b.google_sub AS buyer,e.google_sub AS editor FROM kriv_users b CROSS JOIN kriv_users e WHERE b.id=$1 AND e.id=$2',
-      [project.buyer_id, project.editor_id], client);
-    if (project.payment_mode !== 'simulated' || !pair || !isDummyPair(pair.buyer, pair.editor)) {
-      throw new RequestError('Mock footage is available in dummy workspaces.', 403);
+    if (!allowsMockSource(project)) {
+      throw new RequestError('Mock footage is available on projects using test checkout.', 403);
     }
     if (project.source_upload_id) {
       const source = await deliveryUpload(project, 'source', client);
